@@ -116,8 +116,20 @@ public:
     std::atomic<float> uiOutputDb { -60.0f }; // Nivel de salida para LEDs
 
 private:
-    int currentPresetIndex = 0;
+    std::atomic<int> currentPresetIndex { 0 };
     double currentSampleRate = 48000.0;
+
+    // Punteros directos a parámetros (cero búsquedas de texto en processBlock)
+    std::atomic<float>* pTarget      = nullptr;
+    std::atomic<float>* pRange       = nullptr;
+    std::atomic<float>* pFloor       = nullptr;
+    std::atomic<float>* pSensitivity = nullptr;
+    std::atomic<float>* pSpeed       = nullptr;
+    std::atomic<float>* pBypass      = nullptr;
+    std::atomic<float>* pMixMode     = nullptr;
+    std::atomic<float>* pScMode      = nullptr;
+    std::atomic<float>* pPush        = nullptr;
+    std::atomic<float>* pFaderTrim   = nullptr;
 
     SimpleBiquad hpFilter, lpFilter;
     SimpleBiquad kWeightShelf; // Ponderación perceptual tipo LUFS (+3.5 dB sobre 2.2 kHz)
@@ -126,9 +138,25 @@ private:
     juce::AudioBuffer<float> lookaheadBuffer;
     int lookaheadSamples = 0;
     int writePos = 0;
+    int silenceSamplesCounter = 0; // Espera a vaciar el búfer lookahead antes de entrar en Sleep
     bool lastMixMode = false;
     float modeMixBlend = 1.0f;
     float activeStageBlend = 1.0f;
+
+    // Coeficientes cacheados para evitar std::exp() en cada bloque
+    int lastSpeedIdx = -1;
+    int lastPushMode = -1;
+    float cachedDtControl = 0.0f;
+    float cachedPeakRelCoeff = 0.0f;
+    float cachedTrimSmoothCoeff = 0.0f;
+    float cachedSlowEnvCoeff = 0.0f;
+    float cachedBlendStep = 0.0f;
+    float cachedRmsAlpha = 0.0f;
+    float cachedAtkCoeff = 0.0f;
+    float cachedBaseRelMs = 185.0f;
+    float cachedFloorReturnCoeff = 0.0f;
+    float cachedMaxDownDeltaDb = 0.0f;
+    float cachedMaxUpDeltaDb = 0.0f;
 
     float rmsEnvSq = 0.0f;
     float prevRmsDb = -90.0f;
@@ -140,13 +168,14 @@ private:
     float currentLinearGain = 1.0f;
     float hangCounterMs = 0.0f;
     int controlCounter = 0;
-    static constexpr int controlBlockSize = 32; // Mitad de carga CPU en cálculos log/exp/pow
+    static constexpr int controlBlockSize = 32;
 
     // DC Blocker ligero para Console Silk (2 canales)
     float dcPrevIn[2]  = { 0.0f, 0.0f };
     float dcPrevOut[2] = { 0.0f, 0.0f };
 
     void updateSidechainFilters(int scMode);
+    void updateBallisticsCache(int speedIdx, int pushMode);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BruceSwediensHandsAudioProcessor)
 };
