@@ -62,7 +62,6 @@ juce::Image BruceSwediensHandsAudioProcessorEditor::cleanKnobImage(const juce::I
 const BruceSwediensHandsAudioProcessorEditor::SharedAssets&
 BruceSwediensHandsAudioProcessorEditor::getSharedAssets()
 {
-    // 1 sola copia en RAM compartida entre todas las instancias abiertas en Logic Pro
     static SharedAssets assets = []()
     {
         SharedAssets a;
@@ -158,8 +157,30 @@ void BruceSwediensHandsAudioProcessorEditor::setupKnob(juce::Slider& s, const ju
 void BruceSwediensHandsAudioProcessorEditor::showReadout(const juce::String& text)
 {
     activeReadoutText = text;
-    readoutFrames = 45; // ~1.5 segundos a 30 FPS
+    readoutFrames = 45;
     repaint(readoutArea);
+}
+
+void BruceSwediensHandsAudioProcessorEditor::openPresetMenu()
+{
+    juce::PopupMenu menu;
+    const auto& presets = BruceSwediensHandsAudioProcessor::getFactoryPresets();
+    const int current = audioProcessor.getCurrentProgram();
+
+    for (int i = 0; i < (int)presets.size(); ++i)
+        menu.addItem(i + 1, juce::String(i + 1) + ". " + presets[(size_t)i].name, true, i == current);
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(presetBarArea.toFloat().translated(getScreenX(), getScreenY())),
+                       [this, &presets](int chosenId)
+                       {
+                           if (chosenId > 0)
+                           {
+                               int idx = chosenId - 1;
+                               audioProcessor.loadFactoryPreset(idx);
+                               showReadout(presets[(size_t)idx].name);
+                               repaint();
+                           }
+                       });
 }
 
 void BruceSwediensHandsAudioProcessorEditor::resized()
@@ -208,7 +229,6 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
             repaint(readoutArea);
     }
 
-    // Dirty-flag repaint: 0% GPU cuando la aguja, el fader y los LEDs están quietos
     if (std::abs(displayGainDb - lastPaintedGainDb) > 0.04f)
     {
         lastPaintedGainDb = displayGainDb;
@@ -254,6 +274,12 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDoubleClick(const juce::MouseE
 void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
 {
     auto pos = e.getPosition();
+
+    if (presetBarArea.contains(pos))
+    {
+        openPresetMenu();
+        return;
+    }
 
     if (faderTrackArea.contains(pos))
     {
@@ -425,7 +451,26 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 4. Botones SPEED con iluminación ámbar clara + LED superior encendido
+    // 4. Barra discreta de Factory Presets justo encima del marco de SPEED
+    {
+        const auto& presets = BruceSwediensHandsAudioProcessor::getFactoryPresets();
+        const int idx = juce::jlimit(0, (int)presets.size() - 1, audioProcessor.getCurrentProgram());
+        const juce::String label = "PRESET: " + juce::String(presets[(size_t)idx].name);
+
+        g.setColour(juce::Colour(0xe6141618));
+        g.fillRoundedRectangle(presetBarArea.toFloat(), 3.0f);
+        g.setColour(juce::Colour(0xff6d5b3a));
+        g.drawRoundedRectangle(presetBarArea.toFloat(), 3.0f, 0.8f);
+
+        g.setColour(juce::Colour(0xffecd9b0));
+        g.setFont(juce::FontOptions(8.8f, juce::Font::bold));
+        g.drawText(label, presetBarArea.reduced(6, 0), juce::Justification::centredLeft);
+
+        g.setColour(juce::Colour(0xffffb833));
+        g.drawText("v", presetBarArea.removeFromRight(14), juce::Justification::centred);
+    }
+
+    // 5. Botones SPEED con iluminación ámbar clara + LED superior encendido
     const int activeSpeed = juce::jlimit(0, 4, (int)std::round(audioProcessor.apvts.getRawParameterValue("speed")->load()));
     for (int i = 0; i < 5; ++i)
     {
@@ -468,7 +513,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 5. Palancas de BYPASS y MODE
+    // 6. Palancas de BYPASS y MODE
     auto drawToggleLever = [&](juce::Rectangle<int> area, bool isRight)
     {
         auto c = area.getCentre().toFloat();
@@ -484,7 +529,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
     drawToggleLever(bypassArea, audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f);
     drawToggleLever(modeArea,   audioProcessor.apvts.getRawParameterValue("mixMode")->load() > 0.5f);
 
-    // 6. Visor discreto de valor en dB / %
+    // 7. Visor discreto de valor en dB / %
     if (readoutFrames > 0 && activeReadoutText.isNotEmpty())
     {
         g.setColour(juce::Colour(0xe6141618));
@@ -497,7 +542,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText(activeReadoutText, readoutArea, juce::Justification::centred);
     }
 
-    // 7. Botón LED discreto Sidechain Focus (FULL / VOCAL / BASS)
+    // 8. Botón LED discreto Sidechain Focus (FULL / VOCAL / BASS)
     {
         const int sc = juce::jlimit(0, 2, (int)std::round(audioProcessor.apvts.getRawParameterValue("scMode")->load()));
         const juce::String labels[3] = { "FULL", "VOCAL", "BASS" };
@@ -520,7 +565,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText(labels[sc], scLedArea.withTrimmedLeft(14), juce::Justification::centredLeft);
     }
 
-    // 8. Botón LED 3 estados (OFF / PUSH / LOCK)
+    // 9. Botón LED 3 estados (OFF / PUSH / LOCK)
     {
         const int pm = juce::jlimit(0, 2, (int)std::round(audioProcessor.apvts.getRawParameterValue("push")->load()));
         const juce::String labels[3] = { "OFF", "PUSH", "LOCK" };
