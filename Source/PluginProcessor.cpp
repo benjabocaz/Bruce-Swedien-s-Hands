@@ -34,7 +34,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BruceSwediensHandsAudioProce
         "bypass", "Bypass", false));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
-        "mixMode", "Mix Mode", true)); // false = TRACK (0ms), true = MIX (15ms lookahead)
+        "mixMode", "Mix Mode", true)); // false = TRACK (0 ms), true = MIX (15 ms lookahead)
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         "scMode", "Sidechain Focus",
@@ -73,6 +73,7 @@ void BruceSwediensHandsAudioProcessor::prepareToPlay(double sampleRate, int /*sa
 
     bool mixMode = apvts.getRawParameterValue("mixMode")->load() > 0.5f;
     lastMixMode = mixMode;
+    modeMixBlend = mixMode ? 1.0f : 0.0f;
     setLatencySamples(mixMode ? lookaheadSamples : 0);
 }
 
@@ -121,18 +122,21 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
     updateSidechainFilters(scMode);
 
-    // Constantes calibradas para los 5 modos de velocidad
-    static constexpr float rmsMsTable[5]     = { 15.0f,  30.0f,  60.0f,  120.0f, 250.0f };
-    static constexpr float atkMsTable[5]     = { 10.0f,  25.0f,  50.0f,  110.0f, 220.0f };
-    static constexpr float relMsTable[5]     = { 40.0f,  80.0f,  160.0f, 320.0f, 600.0f };
-    static constexpr float slewDbPerSec[5]   = { 45.0f,  28.0f,  16.0f,  9.0f,   4.0f   };
+    static constexpr float rmsMsTable[5]   = { 15.0f,  30.0f,  60.0f,  120.0f, 250.0f };
+    static constexpr float atkMsTable[5]   = { 10.0f,  25.0f,  50.0f,  110.0f, 220.0f };
+    static constexpr float relMsTable[5]   = { 40.0f,  80.0f,  160.0f, 320.0f, 600.0f };
+    static constexpr float slewDbPerSec[5] = { 45.0f,  28.0f,  16.0f,  9.0f,   4.0f   };
 
     const int sp = juce::jlimit(0, 4, speedIdx);
     const float rmsAlpha = 1.0f - std::exp(-1.0f / (float)(0.001 * rmsMsTable[sp] * currentSampleRate));
     const float dtControl = (float)controlBlockSize / (float)currentSampleRate;
     const float atkCoeff = 1.0f - std::exp(-dtControl / (0.001f * atkMsTable[sp]));
     const float relCoeff = 1.0f - std::exp(-dtControl / (0.001f * relMsTable[sp]));
+    const float floorReturnCoeff = 1.0f - std::exp(-dtControl / 0.180f); // Retorno suave de 180 ms a 0 dB
     const float maxDeltaDb = slewDbPerSec[sp] * dtControl;
+
+    const float targetBlend = isMixMode ? 1.0f : 0.0f;
+    const float blendStep = 1.0f / std::max(1.0f, (float)(0.008 * currentSampleRate)); // ~8 ms crossfade
 
     const int bufLen = lookaheadBuffer.getNumSamples();
     float peakOut = 0.0f;
@@ -141,6 +145,11 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
     for (int i = 0; i < numSamples; ++i)
     {
+        if (modeMixBlend < targetBlend)
+            modeMixBlend = std::min(targetBlend, modeMixBlend + blendStep);
+        else if (modeMixBlend > targetBlend)
+            modeMixBlend = std::max(targetBlend, modeMixBlend - blendStep);
+
         // 1. Suma mono estéreo-enlazada para el detector
         float detIn = buffer.getSample(0, i);
         if (numChannels > 1)
@@ -159,27 +168,41 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
         {
             float rmsDb = 10.0f * std::log10(std::max(rmsEnvSq, 1.0e-12f));
             float desiredGainDb = 0.0f;
+            float activeCoeff = atkCoeff;
 
             if (isBypassed)
             {
                 desiredGainDb = 0.0f;
+                activeCoeff = floorReturnCoeff;
             }
             else if (rmsDb < floorDb)
             {
-                // Histéresis / Hang time de 150 ms antes de volver suavemente a 0 dB
                 hangCounterMs += dtControl * 1000.0f;
-                desiredGainDb = (hangCounterMs > 150.0f) ? 0.0f : currentGainDb;
+                if (hangCounterMs <= 150.0f)
+                {
+                    desiredGainDb = currentGainDb; // Congela durante la respiración/pausa breve
+                }
+                else
+                {
+                    desiredGainDb = 0.0f; // Vuelve suavemente a 0 dB en silencios largos
+                    activeCoeff = floorReturnCoeff;
+                }
             }
             else
             {
                 hangCounterMs = 0.0f;
-                float errorDb = (targetDb - rmsDb) * sensitivity;
+                float diffDb = targetDb - rmsDb;
+
+                // Zona muerta sutil (±0.35 dB) para evitar micro-temblores constantes
+                if (std::abs(diffDb) < 0.35f)
+                    diffDb = 0.0f;
+
+                float errorDb = diffDb * sensitivity;
                 desiredGainDb = juce::jlimit(-rangeDb, rangeDb, errorDb);
+                activeCoeff = (desiredGainDb < currentGainDb) ? atkCoeff : relCoeff;
             }
 
-            // Suavizado Attack/Release + Slew-Rate Limiter (inercia de mano humana)
-            float coeff = (desiredGainDb < currentGainDb) ? atkCoeff : relCoeff;
-            float nextGainDb = currentGainDb + coeff * (desiredGainDb - currentGainDb);
+            float nextGainDb = currentGainDb + activeCoeff * (desiredGainDb - currentGainDb);
             float delta = juce::jlimit(-maxDeltaDb, maxDeltaDb, nextGainDb - currentGainDb);
             currentGainDb += delta;
 
@@ -192,7 +215,7 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
         currentLinearGain += gainStep;
 
-        // 5. Aplicar Lookahead (en modo MIX) y ganancia final
+        // 5. Lookahead con crossfade sin clics + aplicación de ganancia
         int readPos = (writePos - lookaheadSamples + bufLen) % bufLen;
 
         for (int ch = 0; ch < numChannels; ++ch)
@@ -200,8 +223,9 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
             float inSample = buffer.getSample(ch, i);
             lookaheadBuffer.setSample(ch, writePos, inSample);
 
-            float delayedSample = isMixMode ? lookaheadBuffer.getSample(ch, readPos) : inSample;
-            float outSample = delayedSample * currentLinearGain;
+            float delayedSample = lookaheadBuffer.getSample(ch, readPos);
+            float mixedSource = inSample + modeMixBlend * (delayedSample - inSample);
+            float outSample = mixedSource * currentLinearGain;
             buffer.setSample(ch, i, outSample);
 
             float absOut = std::abs(outSample);
