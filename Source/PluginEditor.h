@@ -19,13 +19,7 @@ public:
         const float cx = x + width * 0.5f;
         const float cy = y + height * 0.5f;
         const float size = (float)juce::jmin(width, height);
-        const float radius = size * 0.45f;
-        const float scale = (radius * 2.0f) / (float)juce::jmin(knobImg.getWidth(), knobImg.getHeight());
-
-        juce::Graphics::ScopedSaveState state(g);
-        juce::Path clipCircle;
-        clipCircle.addEllipse(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
-        g.reduceClipRegion(clipCircle);
+        const float scale = size / (float)juce::jmin(knobImg.getWidth(), knobImg.getHeight());
 
         auto transform = juce::AffineTransform::translation(-knobImg.getWidth() * 0.5f,
                                                             -knobImg.getHeight() * 0.5f)
@@ -57,6 +51,9 @@ private:
     void timerCallback() override;
     void setupKnob(juce::Slider& s, const juce::String& paramId);
 
+    static juce::Image cropRelative(const juce::Image& src, float rx, float ry, float rw, float rh);
+    static juce::Image cleanKnobImage(const juce::Image& src);
+
     BruceSwediensHandsAudioProcessor& audioProcessor;
 
     juce::Image bgImage, faderCapImage, knobImage, btnOnImage, btnOffImage;
@@ -70,7 +67,8 @@ private:
     juce::Rectangle<int> faderArea    { 368, 105, 92, 290 };
     juce::Rectangle<int> bypassArea   { 96, 286, 46, 42 };
     juce::Rectangle<int> modeArea     { 96, 372, 46, 42 };
-    juce::Rectangle<int> scLedArea    { 292, 404, 62, 20 };
+    juce::Rectangle<int> scLedArea    { 204, 266, 62, 20 };
+    juce::Rectangle<int> pushLedArea  { 272, 266, 54, 20 };
     juce::Rectangle<int> speedAreas[5];
 
     float displayGainDb = 0.0f;
