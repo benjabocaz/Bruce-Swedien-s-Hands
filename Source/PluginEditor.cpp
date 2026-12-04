@@ -21,7 +21,6 @@ juce::Image BruceSwediensHandsAudioProcessorEditor::cleanKnobImage(const juce::I
     if (!src.isValid())
         return {};
 
-    // 1. Recorta al cuadrado exacto donde vive la perilla (elimina el margen externo)
     juce::Image cropped = cropRelative(src, 0.095f, 0.095f, 0.810f, 0.810f)
                               .convertedToFormat(juce::Image::ARGB);
 
@@ -33,7 +32,6 @@ juce::Image BruceSwediensHandsAudioProcessorEditor::cleanKnobImage(const juce::I
 
     juce::Image::BitmapData data(cropped, juce::Image::BitmapData::readWrite);
 
-    // 2. Limpia la cuadrícula blanca/gris alrededor de los dientes de la perilla
     for (int y = 0; y < h; ++y)
     {
         for (int x = 0; x < w; ++x)
@@ -52,7 +50,6 @@ juce::Image BruceSwediensHandsAudioProcessorEditor::cleanKnobImage(const juce::I
                 int r = c.getRed(), g = c.getGreen(), b = c.getBlue();
                 int maxDiff = std::max({ std::abs(r - g), std::abs(g - b), std::abs(r - b) });
 
-                // Píxeles neutros claros/medios de la cuadrícula de fondo
                 if (maxDiff <= 14 && r >= 135)
                     data.setPixelColour(x, y, juce::Colours::transparentBlack);
             }
@@ -72,7 +69,6 @@ BruceSwediensHandsAudioProcessorEditor::BruceSwediensHandsAudioProcessorEditor(B
     auto rawBtnOn  = juce::ImageCache::getFromMemory(BinaryData::btn_on_png,    BinaryData::btn_on_pngSize);
     auto rawBtnOff = juce::ImageCache::getFromMemory(BinaryData::btn_off_png,   BinaryData::btn_off_pngSize);
 
-    // Recortes exactos en C++ para eliminar la cuadrícula de los JPG
     faderCapImage = cropRelative(rawFader, 0.312f, 0.172f, 0.376f, 0.656f);
     knobImage     = cleanKnobImage(rawKnob);
     btnOnImage    = cropRelative(rawBtnOn,  0.212f, 0.212f, 0.576f, 0.576f);
@@ -112,7 +108,8 @@ void BruceSwediensHandsAudioProcessorEditor::setupKnob(juce::Slider& s, const ju
     s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     s.setLookAndFeel(knobLnf.get());
-    s.setDoubleClickReturnValue(true, audioProcessor.apvts.getParameter(paramId)->getDefaultValue());
+    if (auto* param = audioProcessor.apvts.getParameter(paramId))
+        s.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
     addAndMakeVisible(s);
 }
 
@@ -126,11 +123,13 @@ void BruceSwediensHandsAudioProcessorEditor::resized()
 
 void BruceSwediensHandsAudioProcessorEditor::timerCallback()
 {
-    const float targetGain = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
-    const float targetOut  = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
+    const float targetGain  = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
+    const float targetFader = audioProcessor.uiFaderDb.load(std::memory_order_relaxed);
+    const float targetOut   = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
 
-    displayGainDb += 0.35f * (targetGain - displayGainDb);
-    displayOutDb  += 0.30f * (targetOut  - displayOutDb);
+    displayGainDb  += 0.35f * (targetGain  - displayGainDb);
+    displayFaderDb += 0.42f * (targetFader - displayFaderDb);
+    displayOutDb   += 0.30f * (targetOut   - displayOutDb);
 
     if (targetOut >= peakHoldOutDb)
     {
@@ -159,6 +158,13 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDoubleClick(const juce::MouseE
             p->setValueNotifyingHost(p->getDefaultValue());
     };
 
+    if (faderTrackArea.contains(pos))
+    {
+        resetParam("faderTrim");
+        repaint(faderArea);
+        return;
+    }
+
     if (targetSlider.getBounds().contains(pos))            resetParam("target");
     else if (rangeSlider.getBounds().contains(pos))       resetParam("range");
     else if (floorSlider.getBounds().contains(pos))       resetParam("floor");
@@ -169,13 +175,25 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e
 {
     auto pos = e.getPosition();
 
+    // Arrastre manual del fader (Manual Trim ±12 dB)
+    if (faderTrackArea.contains(pos))
+    {
+        isDraggingFader = true;
+        dragStartY = (float)pos.y;
+        dragStartTrimDb = audioProcessor.apvts.getRawParameterValue("faderTrim")->load();
+        if (auto* param = audioProcessor.apvts.getParameter("faderTrim"))
+            param->beginChangeGesture();
+        repaint(faderArea);
+        return;
+    }
+
     for (int i = 0; i < 5; ++i)
     {
         if (speedAreas[i].contains(pos))
         {
             if (auto* param = audioProcessor.apvts.getParameter("speed"))
                 param->setValueNotifyingHost(param->convertTo0to1((float)i));
-            repaint();
+            repaint(speedPanelArea);
             return;
         }
     }
@@ -215,12 +233,38 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e
     }
 }
 
+void BruceSwediensHandsAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
+{
+    if (!isDraggingFader)
+        return;
+
+    const float deltaPx = dragStartY - (float)e.getPosition().y;
+    const float newTrim = juce::jlimit(-12.0f, 12.0f, dragStartTrimDb + deltaPx * (24.0f / 170.0f));
+
+    if (auto* param = audioProcessor.apvts.getParameter("faderTrim"))
+        param->setValueNotifyingHost(param->convertTo0to1(newTrim));
+
+    repaint(faderArea);
+}
+
+void BruceSwediensHandsAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
+{
+    if (!isDraggingFader)
+        return;
+
+    isDraggingFader = false;
+    if (auto* param = audioProcessor.apvts.getParameter("faderTrim"))
+        param->endChangeGesture();
+    repaint(faderArea);
+}
+
 void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
 {
+    g.setOpacity(1.0f);
     if (bgImage.isValid())
         g.drawImage(bgImage, getLocalBounds().toFloat());
 
-    // 1. Aguja del Vúmetro (movimiento de ganancia del rider en dB)
+    // 1. Aguja del Vúmetro (movimiento real del rider en dB)
     {
         const float norm = juce::jlimit(-1.0f, 1.0f, displayGainDb / 12.0f);
         const float angle = norm * 0.72f;
@@ -257,38 +301,88 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 3. Tapa del Fader motorizado (recortada al metal cepillado)
+    // 3. Tapa del Fader motorizado + Trim manual (100% opaca)
     if (faderCapImage.isValid())
     {
-        const float normGain = juce::jlimit(-1.0f, 1.0f, displayGainDb / 12.0f);
-        const float centerY = 224.0f - normGain * 85.0f;
+        const float normFader = juce::jlimit(-1.0f, 1.0f, displayFaderDb / 12.0f);
+        const float centerY = 224.0f - normFader * 85.0f;
         const float capW = 30.0f;
         const float capH = 48.0f;
         juce::Rectangle<float> capRect(399.0f - capW * 0.5f, centerY - capH * 0.5f, capW, capH);
 
-        g.setColour(juce::Colours::black.withAlpha(0.45f));
-        g.fillRoundedRectangle(capRect.translated(2.0f, 3.0f), 3.0f);
+        // Sombra proyectada
+        g.setColour(juce::Colours::black.withAlpha(0.48f));
+        g.fillRoundedRectangle(capRect.translated(2.0f, 3.5f), 3.0f);
 
-        juce::Graphics::ScopedSaveState state(g);
-        juce::Path capClip;
-        capClip.addRoundedRectangle(capRect, 3.0f);
-        g.reduceClipRegion(capClip);
-        g.drawImage(faderCapImage, capRect, juce::RectanglePlacement::stretchToFit);
+        // Restaura opacidad 100% para que el metal del fader se vea sólido
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            juce::Path capClip;
+            capClip.addRoundedRectangle(capRect, 3.0f);
+            g.reduceClipRegion(capClip);
+            g.setOpacity(1.0f);
+            g.drawImage(faderCapImage, capRect, juce::RectanglePlacement::stretchToFit);
+        }
+
+        // Indicador discreto de Trim manual si el usuario movió el fader
+        const float trimDb = audioProcessor.apvts.getRawParameterValue("faderTrim")->load();
+        if (isDraggingFader || std::abs(trimDb) >= 0.1f)
+        {
+            juce::Rectangle<float> badge(376.0f, 376.0f, 46.0f, 15.0f);
+            g.setColour(juce::Colour(0xe016181a));
+            g.fillRoundedRectangle(badge, 3.0f);
+            g.setColour(juce::Colour(0xffffb833).withAlpha(0.75f));
+            g.drawRoundedRectangle(badge, 3.0f, 0.8f);
+
+            juce::String txt = (trimDb > 0.0f ? "+" : "") + juce::String(trimDb, 1) + "dB";
+            g.setColour(juce::Colour(0xffffe5b4));
+            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.drawText(txt, badge, juce::Justification::centred);
+        }
     }
 
-    // 4. Botones SPEED (encajados dentro de los 5 marcos del chasis)
+    // 4. Botones SPEED con iluminación ámbar clara + LED superior encendido
     const int activeSpeed = (int)audioProcessor.apvts.getRawParameterValue("speed")->load();
     for (int i = 0; i < 5; ++i)
     {
-        const auto& img = (i == activeSpeed) ? btnOnImage : btnOffImage;
+        const bool isActive = (i == activeSpeed);
+        const auto& img = isActive ? btnOnImage : btnOffImage;
+
         if (img.isValid())
         {
             juce::Rectangle<float> btnRect = speedAreas[i].toFloat();
-            juce::Graphics::ScopedSaveState state(g);
-            juce::Path btnClip;
-            btnClip.addRoundedRectangle(btnRect, 3.0f);
-            g.reduceClipRegion(btnClip);
-            g.drawImage(img, btnRect, juce::RectanglePlacement::stretchToFit);
+            {
+                juce::Graphics::ScopedSaveState state(g);
+                juce::Path btnClip;
+                btnClip.addRoundedRectangle(btnRect, 3.0f);
+                g.reduceClipRegion(btnClip);
+                g.setOpacity(1.0f);
+                g.drawImage(img, btnRect, juce::RectanglePlacement::stretchToFit);
+
+                if (isActive)
+                {
+                    // Brillo cálido interno estilo botón retroiluminado de consola
+                    juce::ColourGradient glow(
+                        juce::Colour(0xffffd466).withAlpha(0.42f), btnRect.getCentreX(), btnRect.getCentreY(),
+                        juce::Colour(0xffff7a1a).withAlpha(0.08f), btnRect.getX(), btnRect.getY(), true);
+                    g.setGradientFill(glow);
+                    g.fillRect(btnRect);
+                }
+            }
+
+            if (isActive)
+            {
+                g.setColour(juce::Colour(0xffffc44d).withAlpha(0.85f));
+                g.drawRoundedRectangle(btnRect.reduced(0.5f), 3.0f, 1.3f);
+
+                // Enciende el pequeño LED del chasis justo encima de la tecla activa
+                const float ledX = btnRect.getCentreX();
+                const float ledY = 336.0f;
+                g.setColour(juce::Colour(0xffff9d1a).withAlpha(0.35f));
+                g.fillEllipse(ledX - 5.5f, ledY - 5.5f, 11.0f, 11.0f);
+                g.setColour(juce::Colour(0xffffdf7a));
+                g.fillEllipse(ledX - 2.6f, ledY - 2.6f, 5.2f, 5.2f);
+            }
         }
     }
 
