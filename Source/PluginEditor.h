@@ -1,73 +1,75 @@
 #pragma once
-
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
-#include <array>
+#include "BinaryData.h"
 
-class ConsoleLookAndFeel : public juce::LookAndFeel_V4
+class VintageKnobLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                         float sliderPosProportional, float rotaryStartAngle,
-                         float rotaryEndAngle, juce::Slider& slider) override;
+    explicit VintageKnobLookAndFeel(juce::Image kImg) : knobImg(std::move(kImg)) {}
 
-    void drawComboBox (juce::Graphics& g, int width, int height, bool isButtonDown,
-                       int buttonX, int buttonY, int buttonW, int buttonH,
-                       juce::ComboBox& box) override;
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
+                          juce::Slider&) override
+    {
+        if (!knobImg.isValid())
+            return;
 
-    void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
-                          bool shouldDrawButtonAsHighlighted,
-                          bool shouldDrawButtonAsDown) override;
+        const float angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+        const float cx = x + width * 0.5f;
+        const float cy = y + height * 0.5f;
+        const float size = (float)juce::jmin(width, height);
+        const float scale = size / (float)knobImg.getWidth();
+
+        auto transform = juce::AffineTransform::translation(-knobImg.getWidth() * 0.5f,
+                                                            -knobImg.getHeight() * 0.5f)
+                             .scaled(scale)
+                             .rotated(angle)
+                             .translated(cx, cy);
+
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImageTransformed(knobImg, transform);
+    }
+
+private:
+    juce::Image knobImg;
 };
 
-class HarrisonFaderStrip : public juce::Component, private juce::Timer
+class BruceSwediensHandsAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                               private juce::Timer
 {
 public:
-    explicit HarrisonFaderStrip (BruceSwedienRiderProcessor& proc);
-    void paint (juce::Graphics& g) override;
+    explicit BruceSwediensHandsAudioProcessorEditor(BruceSwediensHandsAudioProcessor&);
+    ~BruceSwediensHandsAudioProcessorEditor() override;
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
 
 private:
     void timerCallback() override;
+    void setupKnob(juce::Slider& s);
 
-    BruceSwedienRiderProcessor& processor;
-    float displayedRideDb = 0.0f;
-    float displayedLevelDb = -60.0f;
-};
+    BruceSwediensHandsAudioProcessor& audioProcessor;
 
-class BruceSwedienRiderEditor : public juce::AudioProcessorEditor
-{
-public:
-    explicit BruceSwedienRiderEditor (BruceSwedienRiderProcessor&);
-    ~BruceSwedienRiderEditor() override;
+    juce::Image bgImage, faderCapImage, knobImage, btnOnImage, btnOffImage;
+    std::unique_ptr<VintageKnobLookAndFeel> knobLnf;
 
-    void paint (juce::Graphics& g) override;
-    void resized() override;
+    juce::Slider targetSlider, rangeSlider, floorSlider, sensitivitySlider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
+        targetAtt, rangeAtt, floorAtt, sensitivityAtt;
 
-private:
-    void configureKnob (juce::Slider& s, juce::Label& lbl, const juce::String& title, juce::Colour capCol);
-    void configureCombo (juce::ComboBox& c, juce::Label& lbl, const juce::String& title);
-    void stepSource (int delta);
+    // Áreas interactivas y dinámicas (en coordenadas base 800x450)
+    juce::Rectangle<int> vuArea       { 92, 98, 190, 150 };
+    juce::Rectangle<int> faderArea    { 368, 105, 92, 290 };
+    juce::Rectangle<int> bypassArea   { 96, 286, 46, 42 };
+    juce::Rectangle<int> modeArea     { 96, 372, 46, 42 };
+    juce::Rectangle<int> scLedArea    { 230, 268, 48, 22 };
+    juce::Rectangle<int> speedAreas[5];
 
-    BruceSwedienRiderProcessor& audioProcessor;
-    ConsoleLookAndFeel consoleLnf;
-    HarrisonFaderStrip faderStrip;
+    // Estado suavizado para animaciones fluidas a 30 FPS
+    float displayGainDb = 0.0f;
+    float displayOutDb = -60.0f;
 
-    juce::TextButton prevSourceBtn { "<" };
-    juce::TextButton nextSourceBtn { ">" };
-
-    juce::Label sourceLbl, workflowLbl, channelLbl, speedLbl, amountLbl, floorLbl, gainLbl, preampLbl;
-    juce::ComboBox sourceBox, workflowBox, channelBox, speedBox, preampBox;
-    juce::Slider amountSlider, floorSlider, gainSlider;
-    juce::ToggleButton pocketBtn { "POCKET" };
-    juce::ToggleButton rideBtn { "RIDE" };
-
-    using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
-
-    std::unique_ptr<ComboAtt> sourceAtt, workflowAtt, channelAtt, speedAtt, preampAtt;
-    std::unique_ptr<SliderAtt> amountAtt, floorAtt, gainAtt;
-    std::unique_ptr<ButtonAtt> pocketAtt, rideAtt;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BruceSwedienRiderEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BruceSwediensHandsAudioProcessorEditor)
 };
