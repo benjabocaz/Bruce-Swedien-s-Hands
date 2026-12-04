@@ -53,6 +53,7 @@ public:
 private:
     void timerCallback() override;
     void setupKnob(juce::Slider& s, const juce::String& paramId);
+    void showReadout(const juce::String& text);
 
     static juce::Image cropRelative(const juce::Image& src, float rx, float ry, float rw, float rh);
     static juce::Image cleanKnobImage(const juce::Image& src);
@@ -71,14 +72,19 @@ private:
     juce::Rectangle<int> faderTrackArea { 374, 118, 52, 240 };
     juce::Rectangle<int> bypassArea     { 96, 286, 46, 42 };
     juce::Rectangle<int> modeArea       { 96, 372, 46, 42 };
+    juce::Rectangle<int> readoutArea    { 196, 246, 138, 16 };
     juce::Rectangle<int> scLedArea      { 204, 266, 62, 20 };
     juce::Rectangle<int> pushLedArea    { 272, 266, 54, 20 };
     juce::Rectangle<int> speedPanelArea { 504, 324, 224, 68 };
     juce::Rectangle<int> speedAreas[5];
 
+    bool isInitialized = false;
     bool isDraggingFader = false;
     float dragStartY = 0.0f;
     float dragStartTrimDb = 0.0f;
+
+    juce::String activeReadoutText;
+    int readoutFrames = 0;
 
     float displayGainDb = 0.0f;
     float displayFaderDb = 0.0f;
