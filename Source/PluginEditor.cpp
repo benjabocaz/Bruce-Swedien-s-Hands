@@ -86,9 +86,33 @@ BruceSwediensHandsAudioProcessorEditor::BruceSwediensHandsAudioProcessorEditor(B
     floorAtt       = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.apvts, "floor", floorSlider);
     sensitivityAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.apvts, "sensitivity", sensitivitySlider);
 
+    targetSlider.onValueChange = [this]()
+    {
+        if (isInitialized)
+            showReadout("TARGET " + juce::String(targetSlider.getValue(), 1) + " dB");
+    };
+    rangeSlider.onValueChange = [this]()
+    {
+        if (isInitialized)
+            showReadout("RANGE +/-" + juce::String(rangeSlider.getValue(), 1) + " dB");
+    };
+    floorSlider.onValueChange = [this]()
+    {
+        if (isInitialized)
+            showReadout("FLOOR " + juce::String(floorSlider.getValue(), 1) + " dB");
+    };
+    sensitivitySlider.onValueChange = [this]()
+    {
+        if (isInitialized)
+            showReadout("SENS " + juce::String((int)std::round(sensitivitySlider.getValue())) + "%");
+    };
+
     const int btnX[5] = { 511, 555, 599, 643, 686 };
     for (int i = 0; i < 5; ++i)
         speedAreas[i] = juce::Rectangle<int>(btnX[i], 349, 36, 36);
+
+    displayFaderDb = audioProcessor.apvts.getRawParameterValue("faderTrim")->load();
+    isInitialized = true;
 
     setSize(800, 450);
     startTimerHz(30);
@@ -113,6 +137,13 @@ void BruceSwediensHandsAudioProcessorEditor::setupKnob(juce::Slider& s, const ju
     addAndMakeVisible(s);
 }
 
+void BruceSwediensHandsAudioProcessorEditor::showReadout(const juce::String& text)
+{
+    activeReadoutText = text;
+    readoutFrames = 45; // ~1.5 segundos a 30 FPS
+    repaint(readoutArea);
+}
+
 void BruceSwediensHandsAudioProcessorEditor::resized()
 {
     targetSlider.setBounds(514, 119, 72, 72);
@@ -123,13 +154,21 @@ void BruceSwediensHandsAudioProcessorEditor::resized()
 
 void BruceSwediensHandsAudioProcessorEditor::timerCallback()
 {
-    const float targetGain  = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
-    const float targetFader = audioProcessor.uiFaderDb.load(std::memory_order_relaxed);
-    const float targetOut   = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
+    const float targetGain = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
+    const float trimDb     = audioProcessor.apvts.getRawParameterValue("faderTrim")->load();
+    const bool bypassed    = audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
+    const float targetOut  = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
 
-    displayGainDb  += 0.35f * (targetGain  - displayGainDb);
-    displayFaderDb += 0.42f * (targetFader - displayFaderDb);
-    displayOutDb   += 0.30f * (targetOut   - displayOutDb);
+    // El fader combina en tiempo real el movimiento del rider + el trim manual (funciona incluso en stop)
+    const float targetFader = juce::jlimit(-12.0f, 12.0f, (bypassed ? 0.0f : targetGain) + trimDb);
+
+    displayGainDb += 0.35f * (targetGain - displayGainDb);
+    if (isDraggingFader)
+        displayFaderDb = targetFader;
+    else
+        displayFaderDb += 0.45f * (targetFader - displayFaderDb);
+
+    displayOutDb += 0.30f * (targetOut - displayOutDb);
 
     if (targetOut >= peakHoldOutDb)
     {
@@ -143,6 +182,13 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
     else
     {
         peakHoldOutDb = std::max(displayOutDb, peakHoldOutDb - 1.2f);
+    }
+
+    if (readoutFrames > 0)
+    {
+        --readoutFrames;
+        if (readoutFrames == 0)
+            repaint(readoutArea);
     }
 
     repaint(vuArea);
@@ -161,6 +207,8 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDoubleClick(const juce::MouseE
     if (faderTrackArea.contains(pos))
     {
         resetParam("faderTrim");
+        displayFaderDb = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
+        showReadout("TRIM 0.0 dB");
         repaint(faderArea);
         return;
     }
@@ -175,7 +223,6 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e
 {
     auto pos = e.getPosition();
 
-    // Arrastre manual del fader (Manual Trim ±12 dB)
     if (faderTrackArea.contains(pos))
     {
         isDraggingFader = true;
@@ -218,7 +265,7 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e
     {
         if (auto* param = audioProcessor.apvts.getParameter("scMode"))
         {
-            int next = ((int)audioProcessor.apvts.getRawParameterValue("scMode")->load() + 1) % 3;
+            int next = ((int)std::round(audioProcessor.apvts.getRawParameterValue("scMode")->load()) + 1) % 3;
             param->setValueNotifyingHost(param->convertTo0to1((float)next));
         }
         repaint(scLedArea);
@@ -228,7 +275,12 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e
     if (pushLedArea.contains(pos))
     {
         if (auto* param = audioProcessor.apvts.getParameter("push"))
-            param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+        {
+            int next = ((int)std::round(audioProcessor.apvts.getRawParameterValue("push")->load()) + 1) % 3;
+            param->setValueNotifyingHost(param->convertTo0to1((float)next));
+            static const char* modeNames[3] = { "MODE: CLASSIC", "MODE: UPWARD PUSH", "MODE: EXTREME LOCK" };
+            showReadout(modeNames[next]);
+        }
         repaint(pushLedArea);
     }
 }
@@ -239,11 +291,14 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e
         return;
 
     const float deltaPx = dragStartY - (float)e.getPosition().y;
-    const float newTrim = juce::jlimit(-12.0f, 12.0f, dragStartTrimDb + deltaPx * (24.0f / 170.0f));
+    const float newTrim = juce::jlimit(-12.0f, 12.0f, dragStartTrimDb + deltaPx * (24.0f / 176.0f));
 
     if (auto* param = audioProcessor.apvts.getParameter("faderTrim"))
         param->setValueNotifyingHost(param->convertTo0to1(newTrim));
 
+    const float riderDb = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
+    displayFaderDb = juce::jlimit(-12.0f, 12.0f, riderDb + newTrim);
+    showReadout("TRIM " + juce::String(newTrim > 0.0f ? "+" : "") + juce::String(newTrim, 1) + " dB");
     repaint(faderArea);
 }
 
@@ -266,7 +321,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
 
     // 1. Aguja del Vúmetro (movimiento real del rider en dB)
     {
-        const float norm = juce::jlimit(-1.0f, 1.0f, displayGainDb / 12.0f);
+        const float norm = juce::jlimit(-1.0f, 1.0f, displayGainDb / 14.0f);
         const float angle = norm * 0.72f;
         const float pivotX = 187.0f;
         const float pivotY = 218.0f;
@@ -301,20 +356,18 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 3. Tapa del Fader motorizado + Trim manual (100% opaca)
+    // 3. Tapa del Fader motorizado + Trim manual (100% opaca y respuesta inmediata)
     if (faderCapImage.isValid())
     {
         const float normFader = juce::jlimit(-1.0f, 1.0f, displayFaderDb / 12.0f);
-        const float centerY = 224.0f - normFader * 85.0f;
+        const float centerY = 230.0f - normFader * 88.0f;
         const float capW = 30.0f;
         const float capH = 48.0f;
         juce::Rectangle<float> capRect(399.0f - capW * 0.5f, centerY - capH * 0.5f, capW, capH);
 
-        // Sombra proyectada
         g.setColour(juce::Colours::black.withAlpha(0.48f));
         g.fillRoundedRectangle(capRect.translated(2.0f, 3.5f), 3.0f);
 
-        // Restaura opacidad 100% para que el metal del fader se vea sólido
         {
             juce::Graphics::ScopedSaveState state(g);
             juce::Path capClip;
@@ -324,25 +377,24 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
             g.drawImage(faderCapImage, capRect, juce::RectanglePlacement::stretchToFit);
         }
 
-        // Indicador discreto de Trim manual si el usuario movió el fader
         const float trimDb = audioProcessor.apvts.getRawParameterValue("faderTrim")->load();
         if (isDraggingFader || std::abs(trimDb) >= 0.1f)
         {
-            juce::Rectangle<float> badge(376.0f, 376.0f, 46.0f, 15.0f);
+            juce::Rectangle<float> badge(373.0f, 376.0f, 52.0f, 15.0f);
             g.setColour(juce::Colour(0xe016181a));
             g.fillRoundedRectangle(badge, 3.0f);
             g.setColour(juce::Colour(0xffffb833).withAlpha(0.75f));
             g.drawRoundedRectangle(badge, 3.0f, 0.8f);
 
-            juce::String txt = (trimDb > 0.0f ? "+" : "") + juce::String(trimDb, 1) + "dB";
+            juce::String txt = (trimDb > 0.0f ? "+" : "") + juce::String(trimDb, 1) + " dB";
             g.setColour(juce::Colour(0xffffe5b4));
-            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.setFont(juce::FontOptions(8.8f, juce::Font::bold));
             g.drawText(txt, badge, juce::Justification::centred);
         }
     }
 
     // 4. Botones SPEED con iluminación ámbar clara + LED superior encendido
-    const int activeSpeed = (int)audioProcessor.apvts.getRawParameterValue("speed")->load();
+    const int activeSpeed = juce::jlimit(0, 4, (int)std::round(audioProcessor.apvts.getRawParameterValue("speed")->load()));
     for (int i = 0; i < 5; ++i)
     {
         const bool isActive = (i == activeSpeed);
@@ -361,7 +413,6 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
 
                 if (isActive)
                 {
-                    // Brillo cálido interno estilo botón retroiluminado de consola
                     juce::ColourGradient glow(
                         juce::Colour(0xffffd466).withAlpha(0.42f), btnRect.getCentreX(), btnRect.getCentreY(),
                         juce::Colour(0xffff7a1a).withAlpha(0.08f), btnRect.getX(), btnRect.getY(), true);
@@ -375,7 +426,6 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
                 g.setColour(juce::Colour(0xffffc44d).withAlpha(0.85f));
                 g.drawRoundedRectangle(btnRect.reduced(0.5f), 3.0f, 1.3f);
 
-                // Enciende el pequeño LED del chasis justo encima de la tecla activa
                 const float ledX = btnRect.getCentreX();
                 const float ledY = 336.0f;
                 g.setColour(juce::Colour(0xffff9d1a).withAlpha(0.35f));
@@ -402,9 +452,22 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
     drawToggleLever(bypassArea, audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f);
     drawToggleLever(modeArea,   audioProcessor.apvts.getRawParameterValue("mixMode")->load() > 0.5f);
 
-    // 6. Botón LED discreto Sidechain Focus (FULL / VOCAL / BASS)
+    // 6. Visor discreto de valor en dB / % (aparece al mover perillas o fader)
+    if (readoutFrames > 0 && activeReadoutText.isNotEmpty())
     {
-        const int sc = (int)audioProcessor.apvts.getRawParameterValue("scMode")->load();
+        g.setColour(juce::Colour(0xe6141618));
+        g.fillRoundedRectangle(readoutArea.toFloat(), 3.0f);
+        g.setColour(juce::Colour(0xff8c6d36));
+        g.drawRoundedRectangle(readoutArea.toFloat(), 3.0f, 0.8f);
+
+        g.setColour(juce::Colour(0xffffe5b4));
+        g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+        g.drawText(activeReadoutText, readoutArea, juce::Justification::centred);
+    }
+
+    // 7. Botón LED discreto Sidechain Focus (FULL / VOCAL / BASS)
+    {
+        const int sc = juce::jlimit(0, 2, (int)std::round(audioProcessor.apvts.getRawParameterValue("scMode")->load()));
         const juce::String labels[3] = { "FULL", "VOCAL", "BASS" };
         const juce::Colour ledColors[3] = {
             juce::Colour(0xff4a4a4a),
@@ -425,20 +488,36 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText(labels[sc], scLedArea.withTrimmedLeft(14), juce::Justification::centredLeft);
     }
 
-    // 7. Botón LED discreto Upward Compression (PUSH)
+    // 8. Botón LED 3 estados (OFF / PUSH / LOCK)
     {
-        const bool pushOn = audioProcessor.apvts.getRawParameterValue("push")->load() > 0.5f;
+        const int pm = juce::jlimit(0, 2, (int)std::round(audioProcessor.apvts.getRawParameterValue("push")->load()));
+        const juce::String labels[3] = { "OFF", "PUSH", "LOCK" };
+        const juce::Colour ledColors[3] = {
+            juce::Colour(0xff4a4a4a),
+            juce::Colour(0xffff7a29),
+            juce::Colour(0xffff2e2e)
+        };
+        const juce::Colour borderColors[3] = {
+            juce::Colour(0xff555046),
+            juce::Colour(0xffb8862b),
+            juce::Colour(0xffd94136)
+        };
+        const juce::Colour textColors[3] = {
+            juce::Colour(0xff9e988c),
+            juce::Colour(0xffffe5b4),
+            juce::Colour(0xffffd6d6)
+        };
 
         g.setColour(juce::Colour(0xff1c1e20));
         g.fillRoundedRectangle(pushLedArea.toFloat(), 4.0f);
-        g.setColour(pushOn ? juce::Colour(0xffb8862b) : juce::Colour(0xff555046));
+        g.setColour(borderColors[pm]);
         g.drawRoundedRectangle(pushLedArea.toFloat(), 4.0f, 1.0f);
 
-        g.setColour(pushOn ? juce::Colour(0xffff6b35) : juce::Colour(0xff4a4a4a));
+        g.setColour(ledColors[pm]);
         g.fillEllipse((float)pushLedArea.getX() + 5.0f, (float)pushLedArea.getCentreY() - 3.5f, 7.0f, 7.0f);
 
-        g.setColour(pushOn ? juce::Colour(0xffffe5b4) : juce::Colour(0xff9e988c));
+        g.setColour(textColors[pm]);
         g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-        g.drawText("PUSH", pushLedArea.withTrimmedLeft(14), juce::Justification::centredLeft);
+        g.drawText(labels[pm], pushLedArea.withTrimmedLeft(14), juce::Justification::centredLeft);
     }
 }
