@@ -27,6 +27,7 @@ public:
                              .rotated(angle)
                              .translated(cx, cy);
 
+        g.setOpacity(1.0f);
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         g.drawImageTransformed(knobImg, transform);
     }
@@ -45,6 +46,8 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
@@ -63,15 +66,22 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         targetAtt, rangeAtt, floorAtt, sensitivityAtt;
 
-    juce::Rectangle<int> vuArea       { 92, 98, 190, 150 };
-    juce::Rectangle<int> faderArea    { 368, 105, 92, 290 };
-    juce::Rectangle<int> bypassArea   { 96, 286, 46, 42 };
-    juce::Rectangle<int> modeArea     { 96, 372, 46, 42 };
-    juce::Rectangle<int> scLedArea    { 204, 266, 62, 20 };
-    juce::Rectangle<int> pushLedArea  { 272, 266, 54, 20 };
+    juce::Rectangle<int> vuArea         { 92, 98, 190, 150 };
+    juce::Rectangle<int> faderArea      { 368, 105, 92, 290 };
+    juce::Rectangle<int> faderTrackArea { 374, 118, 52, 240 };
+    juce::Rectangle<int> bypassArea     { 96, 286, 46, 42 };
+    juce::Rectangle<int> modeArea       { 96, 372, 46, 42 };
+    juce::Rectangle<int> scLedArea      { 204, 266, 62, 20 };
+    juce::Rectangle<int> pushLedArea    { 272, 266, 54, 20 };
+    juce::Rectangle<int> speedPanelArea { 504, 324, 224, 68 };
     juce::Rectangle<int> speedAreas[5];
 
+    bool isDraggingFader = false;
+    float dragStartY = 0.0f;
+    float dragStartTrimDb = 0.0f;
+
     float displayGainDb = 0.0f;
+    float displayFaderDb = 0.0f;
     float displayOutDb = -60.0f;
     float peakHoldOutDb = -60.0f;
     int peakHoldFrames = 0;
