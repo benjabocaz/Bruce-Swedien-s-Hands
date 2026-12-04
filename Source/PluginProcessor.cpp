@@ -7,18 +7,18 @@ const std::vector<FactoryPreset>& BruceSwediensHandsAudioProcessor::getFactoryPr
 {
     static const std::vector<FactoryPreset> presets = {
         // name, targetDb, rangeDb, floorDb, sensitivity, speedIdx, scMode, pushMode, mixMode, faderTrimDb
-        { "Lead Vocal - Console Ride",   -19.0f,  7.5f, -46.0f,  80.0f, 2, 1, 1, true,  0.0f },
-        { "Lead Vocal - Extreme Take",   -24.0f, 15.0f, -50.0f,  92.0f, 1, 1, 2, true,  0.0f },
-        { "Vocal - Live Tracking (0ms)", -18.0f,  6.0f, -44.0f,  70.0f, 2, 1, 1, false, 0.0f },
-        { "Drum Bus - Glue & Cymbals",   -17.0f,  4.5f, -42.0f,  65.0f, 3, 0, 1, true,  0.0f },
-        { "Bass Guitar - Steady Groove", -18.0f,  7.0f, -45.0f,  82.0f, 2, 2, 1, true,  0.0f },
-        { "Bass Synth - Sub & Punch",    -16.5f,  8.5f, -44.0f,  88.0f, 1, 2, 2, true,  0.0f },
+        { "Lead Vocal - Console Ride",     -19.0f,  7.5f, -46.0f,  80.0f, 2, 1, 1, true,  0.0f },
+        { "Lead Vocal - Extreme Take",     -24.0f, 15.0f, -50.0f,  92.0f, 1, 1, 2, true,  0.0f },
+        { "Vocal - Live Tracking (0ms)",   -18.0f,  6.0f, -44.0f,  70.0f, 2, 1, 1, false, 0.0f },
+        { "Drum Bus - Glue & Cymbals",     -17.0f,  4.5f, -42.0f,  65.0f, 3, 0, 1, true,  0.0f },
+        { "Bass Guitar - Steady Groove",   -18.0f,  7.0f, -45.0f,  82.0f, 2, 2, 1, true,  0.0f },
+        { "Bass Synth - Sub & Punch",      -16.5f,  8.5f, -44.0f,  88.0f, 1, 2, 2, true,  0.0f },
         { "Electric Guitar - Rhythm/Lead", -18.5f,  7.0f, -45.0f,  78.0f, 2, 0, 1, true,  0.0f },
-        { "Acoustic Guitar - Dynamic",   -21.0f, 10.0f, -48.0f,  85.0f, 3, 0, 1, true,  0.0f },
-        { "Open Synth / Pad - Swell",    -19.5f,  8.0f, -46.0f,  75.0f, 4, 0, 0, true,  0.0f },
-        { "Staccato Synth / Arp - Snap", -17.5f,  6.5f, -43.0f,  85.0f, 0, 0, 1, true,  0.0f },
-        { "High-Headroom Raw Take",      -30.0f, 14.0f, -54.0f,  90.0f, 2, 1, 2, true,  0.0f },
-        { "Subtle Bus Polish",           -16.0f,  3.0f, -45.0f,  50.0f, 4, 0, 0, true,  0.0f }
+        { "Acoustic Guitar - Dynamic",     -21.0f, 10.0f, -48.0f,  85.0f, 3, 0, 1, true,  0.0f },
+        { "Open Synth / Pad - Swell",      -19.5f,  8.0f, -46.0f,  75.0f, 4, 0, 0, true,  0.0f },
+        { "Staccato Synth / Arp - Snap",   -17.5f,  6.5f, -43.0f,  85.0f, 0, 0, 1, true,  0.0f },
+        { "High-Headroom Raw Take",        -30.0f, 14.0f, -54.0f,  90.0f, 2, 1, 2, true,  0.0f },
+        { "Subtle Bus Polish",             -16.0f,  3.0f, -45.0f,  50.0f, 4, 0, 0, true,  0.0f }
     };
     return presets;
 }
@@ -29,6 +29,16 @@ BruceSwediensHandsAudioProcessor::BruceSwediensHandsAudioProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    pTarget      = apvts.getRawParameterValue("target");
+    pRange       = apvts.getRawParameterValue("range");
+    pFloor       = apvts.getRawParameterValue("floor");
+    pSensitivity = apvts.getRawParameterValue("sensitivity");
+    pSpeed       = apvts.getRawParameterValue("speed");
+    pBypass      = apvts.getRawParameterValue("bypass");
+    pMixMode     = apvts.getRawParameterValue("mixMode");
+    pScMode      = apvts.getRawParameterValue("scMode");
+    pPush        = apvts.getRawParameterValue("push");
+    pFaderTrim   = apvts.getRawParameterValue("faderTrim");
 }
 
 int BruceSwediensHandsAudioProcessor::getNumPrograms()
@@ -38,7 +48,7 @@ int BruceSwediensHandsAudioProcessor::getNumPrograms()
 
 int BruceSwediensHandsAudioProcessor::getCurrentProgram()
 {
-    return currentPresetIndex;
+    return currentPresetIndex.load(std::memory_order_relaxed);
 }
 
 void BruceSwediensHandsAudioProcessor::setCurrentProgram(int index)
@@ -66,7 +76,7 @@ void BruceSwediensHandsAudioProcessor::loadFactoryPreset(int index)
     if (index < 0 || index >= (int)presets.size())
         return;
 
-    currentPresetIndex = index;
+    currentPresetIndex.store(index, std::memory_order_relaxed);
     const auto& pr = presets[(size_t)index];
 
     auto setFloatParam = [&](const char* paramId, float value)
@@ -96,7 +106,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout BruceSwediensHandsAudioProce
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-    // TARGET ampliado hasta -42 dB para tomas con mucho headroom
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "target", "Target", juce::NormalisableRange<float>(-42.0f, -6.0f, 0.1f), -19.0f));
 
@@ -151,6 +160,7 @@ void BruceSwediensHandsAudioProcessor::prepareToPlay(double sampleRate, int /*sa
     lookaheadBuffer.setSize(2, lookaheadSamples + 64);
     lookaheadBuffer.clear();
     writePos = 0;
+    silenceSamplesCounter = lookaheadSamples + 64;
 
     rmsEnvSq = 0.0f;
     prevRmsDb = -90.0f;
@@ -158,7 +168,7 @@ void BruceSwediensHandsAudioProcessor::prepareToPlay(double sampleRate, int /*sa
     fastPeakEnv = 0.0f;
     slowGainEnvDb = 0.0f;
     currentGainDb = 0.0f;
-    currentTrimDb = apvts.getRawParameterValue("faderTrim")->load();
+    currentTrimDb = pFaderTrim->load(std::memory_order_relaxed);
     currentLinearGain = std::pow(10.0f, currentTrimDb * 0.05f);
     hangCounterMs = 0.0f;
     controlCounter = 0;
@@ -166,14 +176,24 @@ void BruceSwediensHandsAudioProcessor::prepareToPlay(double sampleRate, int /*sa
     dcPrevIn[0] = dcPrevIn[1] = 0.0f;
     dcPrevOut[0] = dcPrevOut[1] = 0.0f;
 
+    // Coeficientes fijos por sampleRate
+    cachedDtControl       = (float)controlBlockSize / (float)currentSampleRate;
+    cachedPeakRelCoeff    = std::exp(-1.0f / (float)(0.040 * currentSampleRate));
+    cachedTrimSmoothCoeff = 1.0f - std::exp(-cachedDtControl / 0.020f);
+    cachedSlowEnvCoeff    = 1.0f - std::exp(-cachedDtControl / 0.650f);
+    cachedBlendStep       = 1.0f / std::max(1.0f, (float)(0.008 * currentSampleRate));
+
+    lastSpeedIdx = -1;
+    lastPushMode = -1;
+
     hpFilter.reset();
     lpFilter.reset();
     kWeightShelf.reset();
     kWeightShelf.setHighShelf(currentSampleRate, 2200.0, 3.5, 0.7071); // Curva perceptual tipo LUFS
     lastScMode = -1;
 
-    bool mixMode = apvts.getRawParameterValue("mixMode")->load() > 0.5f;
-    bool isBypassed = apvts.getRawParameterValue("bypass")->load() > 0.5f;
+    const bool mixMode = pMixMode->load(std::memory_order_relaxed) > 0.5f;
+    const bool isBypassed = pBypass->load(std::memory_order_relaxed) > 0.5f;
     lastMixMode = mixMode;
     modeMixBlend = mixMode ? 1.0f : 0.0f;
     activeStageBlend = isBypassed ? 0.0f : 1.0f;
@@ -201,6 +221,32 @@ void BruceSwediensHandsAudioProcessor::updateSidechainFilters(int scMode)
     }
 }
 
+void BruceSwediensHandsAudioProcessor::updateBallisticsCache(int speedIdx, int pushMode)
+{
+    if (speedIdx == lastSpeedIdx && pushMode == lastPushMode)
+        return;
+
+    lastSpeedIdx = speedIdx;
+    lastPushMode = pushMode;
+
+    static constexpr float rmsMsTable[5]    = { 14.0f,  28.0f,  58.0f,  115.0f, 240.0f };
+    static constexpr float atkMsTable[5]    = {  8.0f,  20.0f,  40.0f,   95.0f, 190.0f };
+    static constexpr float relMsTable[5]    = { 42.0f,  90.0f, 185.0f,  350.0f, 620.0f };
+    static constexpr float slewDownDbSec[5] = { 56.0f,  35.0f,  22.0f,   12.0f,   5.5f };
+    static constexpr float slewUpDbSec[5]   = { 46.0f,  28.0f,  15.0f,    8.5f,   4.0f };
+
+    const bool isPushOn = (pushMode == 1);
+    const bool isLockOn = (pushMode == 2);
+
+    cachedRmsAlpha         = 1.0f - std::exp(-1.0f / (float)(0.001 * rmsMsTable[speedIdx] * currentSampleRate));
+    const float atkMs      = isLockOn ? (atkMsTable[speedIdx] * 0.68f) : atkMsTable[speedIdx];
+    cachedAtkCoeff         = 1.0f - std::exp(-cachedDtControl / (0.001f * atkMs));
+    cachedBaseRelMs        = relMsTable[speedIdx];
+    cachedFloorReturnCoeff = 1.0f - std::exp(-cachedDtControl / (isLockOn ? 0.110f : 0.180f));
+    cachedMaxDownDeltaDb   = slewDownDbSec[speedIdx] * (isLockOn ? 1.45f : 1.0f) * cachedDtControl;
+    cachedMaxUpDeltaDb     = slewUpDbSec[speedIdx]   * (isLockOn ? 1.70f : (isPushOn ? 1.25f : 1.0f)) * cachedDtControl;
+}
+
 void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -208,19 +254,19 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
     const int numChannels = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
 
-    const bool isBypassed   = apvts.getRawParameterValue("bypass")->load() > 0.5f;
-    const bool isMixMode    = apvts.getRawParameterValue("mixMode")->load() > 0.5f;
-    const int pushMode      = juce::jlimit(0, 2, (int)std::round(apvts.getRawParameterValue("push")->load()));
+    const bool isBypassed   = pBypass->load(std::memory_order_relaxed) > 0.5f;
+    const bool isMixMode    = pMixMode->load(std::memory_order_relaxed) > 0.5f;
+    const int pushMode      = juce::jlimit(0, 2, (int)std::round(pPush->load(std::memory_order_relaxed)));
     const bool isPushOn     = (pushMode == 1);
     const bool isLockOn     = (pushMode == 2);
 
-    const float targetDb    = apvts.getRawParameterValue("target")->load();
-    const float rangeDb     = apvts.getRawParameterValue("range")->load();
-    const float floorDb     = apvts.getRawParameterValue("floor")->load();
-    const float sensitivity = apvts.getRawParameterValue("sensitivity")->load() * 0.01f;
-    const float faderTrimDb = apvts.getRawParameterValue("faderTrim")->load();
-    const int speedIdx      = juce::jlimit(0, 4, (int)std::round(apvts.getRawParameterValue("speed")->load()));
-    const int scMode        = juce::jlimit(0, 2, (int)std::round(apvts.getRawParameterValue("scMode")->load()));
+    const float targetDb    = pTarget->load(std::memory_order_relaxed);
+    const float rangeDb     = pRange->load(std::memory_order_relaxed);
+    const float floorDb     = pFloor->load(std::memory_order_relaxed);
+    const float sensitivity = pSensitivity->load(std::memory_order_relaxed) * 0.01f;
+    const float faderTrimDb = pFaderTrim->load(std::memory_order_relaxed);
+    const int speedIdx      = juce::jlimit(0, 4, (int)std::round(pSpeed->load(std::memory_order_relaxed)));
+    const int scMode        = juce::jlimit(0, 2, (int)std::round(pScMode->load(std::memory_order_relaxed)));
 
     if (isMixMode != lastMixMode)
     {
@@ -229,46 +275,45 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
     }
 
     updateSidechainFilters(scMode);
+    updateBallisticsCache(speedIdx, pushMode);
 
-    // Modo Sleep en silencio digital: ahorra CPU cuando la pista no tiene audio
+    // Modo Sleep seguro con Lookahead: espera a vaciar la cola de 15 ms antes de dormir
     float blockPeakIn = 0.0f;
     for (int ch = 0; ch < numChannels; ++ch)
         blockPeakIn = std::max(blockPeakIn, buffer.getMagnitude(ch, 0, numSamples));
 
-    if (blockPeakIn < 1.0e-5f && rmsEnvSq < 1.0e-10f && std::abs(currentGainDb) < 0.02f
-        && std::abs(currentTrimDb) < 0.02f && std::abs(faderTrimDb) < 0.02f)
+    const int flushLimit = lookaheadSamples + 64;
+    if (blockPeakIn < 1.0e-5f)
+        silenceSamplesCounter = std::min(silenceSamplesCounter + numSamples, flushLimit + numSamples);
+    else
+        silenceSamplesCounter = 0;
+
+    if (silenceSamplesCounter > flushLimit
+        && rmsEnvSq < 1.0e-10f
+        && std::abs(currentGainDb) < 0.02f
+        && std::abs(currentTrimDb) < 0.02f
+        && std::abs(faderTrimDb) < 0.02f)
     {
         uiGainDb.store(0.0f, std::memory_order_relaxed);
         uiOutputDb.store(-60.0f, std::memory_order_relaxed);
         return;
     }
 
-    // Compensación calibrada del Sidechain (FULL / VOCAL / BASS)
-    const float scCompDb = (scMode == 1) ? 2.5f : ((scMode == 2) ? 2.0f : 0.0f);
-
-    static constexpr float rmsMsTable[5]    = { 14.0f,  28.0f,  58.0f,  115.0f, 240.0f };
-    static constexpr float atkMsTable[5]    = {  8.0f,  20.0f,  40.0f,   95.0f, 190.0f };
-    static constexpr float relMsTable[5]    = { 42.0f,  90.0f, 185.0f,  350.0f, 620.0f };
-    static constexpr float slewDownDbSec[5] = { 56.0f,  35.0f,  22.0f,   12.0f,   5.5f };
-    static constexpr float slewUpDbSec[5]   = { 46.0f,  28.0f,  15.0f,    8.5f,   4.0f };
-
-    const float rmsAlpha         = 1.0f - std::exp(-1.0f / (float)(0.001 * rmsMsTable[speedIdx] * currentSampleRate));
-    const float peakRelCoeff     = std::exp(-1.0f / (float)(0.040 * currentSampleRate));
-
-    const float dtControl        = (float)controlBlockSize / (float)currentSampleRate;
-    const float atkMs            = isLockOn ? (atkMsTable[speedIdx] * 0.68f) : atkMsTable[speedIdx];
-    const float atkCoeff         = 1.0f - std::exp(-dtControl / (0.001f * atkMs));
-    const float baseRelMs        = relMsTable[speedIdx];
-    const float floorReturnCoeff = 1.0f - std::exp(-dtControl / (isLockOn ? 0.110f : 0.180f));
-    const float trimSmoothCoeff  = 1.0f - std::exp(-dtControl / 0.020f);
-    const float slowEnvCoeff     = 1.0f - std::exp(-dtControl / 0.650f);
-
-    const float maxDownDeltaDb   = slewDownDbSec[speedIdx] * (isLockOn ? 1.45f : 1.0f) * dtControl;
-    const float maxUpDeltaDb     = slewUpDbSec[speedIdx]   * (isLockOn ? 1.70f : (isPushOn ? 1.25f : 1.0f)) * dtControl;
+    const float scCompDb         = (scMode == 1) ? 2.5f : ((scMode == 2) ? 2.0f : 0.0f);
+    const float rmsAlpha         = cachedRmsAlpha;
+    const float peakRelCoeff     = cachedPeakRelCoeff;
+    const float dtControl        = cachedDtControl;
+    const float atkCoeff         = cachedAtkCoeff;
+    const float baseRelMs        = cachedBaseRelMs;
+    const float floorReturnCoeff = cachedFloorReturnCoeff;
+    const float trimSmoothCoeff  = cachedTrimSmoothCoeff;
+    const float slowEnvCoeff     = cachedSlowEnvCoeff;
+    const float maxDownDeltaDb   = cachedMaxDownDeltaDb;
+    const float maxUpDeltaDb     = cachedMaxUpDeltaDb;
+    const float blendStep        = cachedBlendStep;
 
     const float targetBlend      = isMixMode ? 1.0f : 0.0f;
     const float targetActive     = isBypassed ? 0.0f : 1.0f;
-    const float blendStep        = 1.0f / std::max(1.0f, (float)(0.008 * currentSampleRate));
 
     const float kneeRatio        = isLockOn ? 0.94f : (isPushOn ? 0.78f : 0.72f);
     const float deadZoneDb       = isLockOn ? 0.15f : 0.35f;
@@ -307,11 +352,11 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
         if (numChannels > 1)
             detIn = 0.5f * (detIn + buffer.getSample(1, i));
 
-        // 2. Filtro Sidechain Focus + Ponderación Perceptual tipo LUFS (2.2 kHz shelf)
+        // 2. Filtro Sidechain Focus + Ponderación Perceptual tipo LUFS
         float detFiltered = detIn;
         if (scMode != 0)
             detFiltered = lpFilter.process(hpFilter.process(detIn));
-        if (scMode != 2) // En FULL y VOCAL aplicamos curva perceptual para igualar sonoridad real
+        if (scMode != 2)
             detFiltered = kWeightShelf.process(detFiltered);
 
         // 3. Detector RMS + Pico rápido
@@ -333,8 +378,6 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
             const float rmsDb  = 10.0f * std::log10(std::max(rmsEnvSq, 1.0e-12f)) + scCompDb;
             const float peakDb = 20.0f * std::log10(std::max(fastPeakEnv, 1.0e-6f));
 
-            // Detección de pendiente negativa sostenida (Decay Freeze inteligente):
-            // Solo congela en colas de reverb/platillos; se desbloquea al instante si entra una frase baja
             const float slopeDb = rmsDb - prevRmsDb;
             prevRmsDb = rmsDb;
             if (slopeDb < -0.08f)
@@ -344,7 +387,6 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
             else
                 decayStreakCount = std::max(0, decayStreakCount - 2);
 
-            // En LOCK mezclamos cuerpo RMS perceptual con picos fuertes
             float effectiveDb = rmsDb;
             if (isLockOn && (peakDb - 6.0f) > rmsDb)
                 effectiveDb = 0.68f * rmsDb + 0.32f * (peakDb - 6.0f);
@@ -352,11 +394,9 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
             float desiredGainDb = 0.0f;
             float activeCoeff = atkCoeff;
 
-            // Balística dependiente del programa
             slowGainEnvDb += slowEnvCoeff * (std::abs(currentGainDb) - slowGainEnvDb);
             const float pdFactor = isLockOn ? 0.25f : 0.60f;
             const float pdRelMs = baseRelMs * (1.0f + juce::jlimit(0.0f, 1.0f, slowGainEnvDb / 10.0f) * pdFactor);
-            const float relCoeff = 1.0f - std::exp(-dtControl / (0.001f * pdRelMs));
 
             if (isBypassed)
             {
@@ -385,10 +425,8 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
                 if (std::abs(diffDb) < deadZoneDb)
                     diffDb = 0.0f;
 
-                // Nivelado estricto sin sobre-compensación: nunca pide más ganancia que diffDb
                 float errorDb = diffDb * sensitivity;
 
-                // Rampa de confianza sobre el FLOOR para subida limpia sin levantar ruido de sala
                 if (errorDb > 0.0f && (isPushOn || isLockOn))
                 {
                     const float aboveFloor = juce::jlimit(0.0f, 1.0f, (rmsDb - floorDb) / 5.0f);
@@ -397,15 +435,13 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
                 desiredGainDb = softLimitRange(errorDb, rangeDb);
 
-                // Auto-Headroom en LOCK: evita que la subida del fader empuje picos hacia el rojo (-3 dBFS)
                 if (isLockOn && desiredGainDb > 0.0f)
                 {
                     const float maxSafeGainDb = -3.0f - peakDb - currentTrimDb;
                     desiredGainDb = std::min(desiredGainDb, std::max(0.0f, maxSafeGainDb));
                 }
 
-                // Decay Freeze por pendiente real (activo en PUSH y LOCK)
-                const int freezeStreakThresh = isLockOn ? 14 : 24; // ~9 ms en LOCK, ~16 ms en PUSH
+                const int freezeStreakThresh = isLockOn ? 14 : 24;
                 if (pushMode > 0 && desiredGainDb > currentGainDb && decayStreakCount >= freezeStreakThresh)
                     desiredGainDb = currentGainDb;
 
@@ -438,8 +474,10 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
         currentLinearGain += gainStep;
 
-        // 5. Lookahead + Ganancia + Console Silk + Tape Soft-Ceiling (-0.5 dBFS)
-        int readPos = (writePos - lookaheadSamples + bufLen) % bufLen;
+        // 5. Lookahead sin operador módulo + Ganancia + Console Silk + Tape Soft-Ceiling (-0.5 dBFS)
+        int readPos = writePos - lookaheadSamples;
+        if (readPos < 0)
+            readPos += bufLen;
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
@@ -494,7 +532,7 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 void BruceSwediensHandsAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
-    state.setProperty("currentPreset", currentPresetIndex, nullptr);
+    state.setProperty("currentPreset", currentPresetIndex.load(std::memory_order_relaxed), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -506,7 +544,8 @@ void BruceSwediensHandsAudioProcessor::setStateInformation(const void* data, int
         if (xml->hasTagName(apvts.state.getType()))
         {
             auto tree = juce::ValueTree::fromXml(*xml);
-            currentPresetIndex = juce::jlimit(0, getNumPrograms() - 1, (int)tree.getProperty("currentPreset", 0));
+            const int idx = juce::jlimit(0, getNumPrograms() - 1, (int)tree.getProperty("currentPreset", 0));
+            currentPresetIndex.store(idx, std::memory_order_relaxed);
             apvts.replaceState(tree);
         }
     }
