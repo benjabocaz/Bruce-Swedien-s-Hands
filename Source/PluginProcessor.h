@@ -90,9 +90,10 @@ private:
     int lookaheadSamples = 0;
     int writePos = 0;
     bool lastMixMode = false;
-    float modeMixBlend = 1.0f; // Suaviza transición TRACK <-> MIX sin clics
+    float modeMixBlend = 1.0f;
 
     float rmsEnvSq = 0.0f;
+    float slowGainEnvDb = 0.0f; // Para balística dependiente del programa
     float currentGainDb = 0.0f;
     float currentLinearGain = 1.0f;
     float hangCounterMs = 0.0f;
