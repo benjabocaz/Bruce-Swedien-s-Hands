@@ -170,7 +170,7 @@ void BruceSwediensHandsAudioProcessorEditor::openPresetMenu()
     for (int i = 0; i < (int)presets.size(); ++i)
         menu.addItem(i + 1, juce::String(i + 1) + ". " + presets[(size_t)i].name, true, i == current);
 
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(presetBarArea.toFloat().translated(getScreenX(), getScreenY())),
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(presetBarArea.translated(getScreenX(), getScreenY())),
                        [this, &presets](int chosenId)
                        {
                            if (chosenId > 0)
