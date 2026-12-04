@@ -100,11 +100,17 @@ private:
     float peakHoldOutDb = -60.0f;
     int peakHoldFrames = 0;
 
-    // Dirty-flags para 0% GPU en reposo
+    // Dirty-flags para 0% GPU en reposo + sincronía con automatización de Logic Pro
     float lastPaintedGainDb  = -999.0f;
     float lastPaintedFaderDb = -999.0f;
     float lastPaintedOutDb   = -999.0f;
     float lastPaintedHoldDb  = -999.0f;
+    int lastPaintedBypass    = -1;
+    int lastPaintedMixMode   = -1;
+    int lastPaintedSpeed     = -1;
+    int lastPaintedScMode    = -1;
+    int lastPaintedPushMode  = -1;
+    int lastPaintedPresetIdx = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BruceSwediensHandsAudioProcessorEditor)
 };
