@@ -170,16 +170,22 @@ void BruceSwediensHandsAudioProcessorEditor::openPresetMenu()
     for (int i = 0; i < (int)presets.size(); ++i)
         menu.addItem(i + 1, juce::String(i + 1) + ". " + presets[(size_t)i].name, true, i == current);
 
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(presetBarArea.translated(getScreenX(), getScreenY())),
-                       [this, &presets](int chosenId)
+    juce::Component::SafePointer<BruceSwediensHandsAudioProcessorEditor> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withTargetScreenArea(presetBarArea.translated(getScreenX(), getScreenY())),
+                       [safeThis, &presets](int chosenId)
                        {
+                           if (safeThis == nullptr)
+                               return;
+
                            if (chosenId > 0)
                            {
                                int idx = chosenId - 1;
-                               audioProcessor.loadFactoryPreset(idx);
-                               showReadout(presets[(size_t)idx].name);
-                               repaint();
+                               safeThis->audioProcessor.loadFactoryPreset(idx);
+                               safeThis->showReadout(presets[(size_t)idx].name);
                            }
+                           safeThis->repaint();
                        });
 }
 
@@ -195,10 +201,15 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
 {
     const float targetGain = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
     const float trimDb     = audioProcessor.apvts.getRawParameterValue("faderTrim")->load();
-    const bool bypassed    = audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
+    const int bypassedInt  = audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f ? 1 : 0;
+    const int mixModeInt   = audioProcessor.apvts.getRawParameterValue("mixMode")->load() > 0.5f ? 1 : 0;
+    const int speedInt     = juce::jlimit(0, 4, (int)std::round(audioProcessor.apvts.getRawParameterValue("speed")->load()));
+    const int scModeInt    = juce::jlimit(0, 2, (int)std::round(audioProcessor.apvts.getRawParameterValue("scMode")->load()));
+    const int pushModeInt  = juce::jlimit(0, 2, (int)std::round(audioProcessor.apvts.getRawParameterValue("push")->load()));
+    const int presetIdx    = audioProcessor.getCurrentProgram();
     const float targetOut  = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
 
-    const float targetFader = juce::jlimit(-12.0f, 12.0f, (bypassed ? 0.0f : targetGain) + trimDb);
+    const float targetFader = juce::jlimit(-12.0f, 12.0f, (bypassedInt ? 0.0f : targetGain) + trimDb);
 
     displayGainDb += 0.35f * (targetGain - displayGainDb);
     if (isDraggingFader)
@@ -228,6 +239,14 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
         if (readoutFrames == 0)
             repaint(readoutArea);
     }
+
+    // Sincronía visual automática si Logic Pro automatiza switches o cambia presets
+    if (bypassedInt != lastPaintedBypass)   { lastPaintedBypass = bypassedInt;   repaint(bypassArea); }
+    if (mixModeInt  != lastPaintedMixMode)  { lastPaintedMixMode = mixModeInt;   repaint(modeArea); }
+    if (speedInt    != lastPaintedSpeed)    { lastPaintedSpeed = speedInt;       repaint(speedPanelArea); }
+    if (scModeInt   != lastPaintedScMode)   { lastPaintedScMode = scModeInt;     repaint(scLedArea); }
+    if (pushModeInt != lastPaintedPushMode) { lastPaintedPushMode = pushModeInt; repaint(pushLedArea); }
+    if (presetIdx   != lastPaintedPresetIdx){ lastPaintedPresetIdx = presetIdx;  repaint(presetBarArea); }
 
     if (std::abs(displayGainDb - lastPaintedGainDb) > 0.04f)
     {
@@ -377,7 +396,29 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
     if (bgImage.isValid())
         g.drawImage(bgImage, getLocalBounds().toFloat());
 
-    // 1. Aguja del Vúmetro (movimiento real del rider en dB: izq baja, der sube)
+    // 1. Barra discreta de Factory Presets arriba del vúmetro GR (sin mutar presetBarArea)
+    {
+        const auto& presets = BruceSwediensHandsAudioProcessor::getFactoryPresets();
+        const int idx = juce::jlimit(0, (int)presets.size() - 1, audioProcessor.getCurrentProgram());
+        const juce::String label = juce::String(presets[(size_t)idx].name);
+
+        g.setColour(juce::Colour(0xe6141618));
+        g.fillRoundedRectangle(presetBarArea.toFloat(), 3.0f);
+        g.setColour(juce::Colour(0xff6d5b3a));
+        g.drawRoundedRectangle(presetBarArea.toFloat(), 3.0f, 0.8f);
+
+        auto textArea  = presetBarArea.withTrimmedLeft(6).withTrimmedRight(16);
+        auto arrowArea = presetBarArea.withLeft(presetBarArea.getRight() - 16);
+
+        g.setColour(juce::Colour(0xffecd9b0));
+        g.setFont(juce::FontOptions(8.6f, juce::Font::bold));
+        g.drawFittedText(label, textArea, juce::Justification::centredLeft, 1);
+
+        g.setColour(juce::Colour(0xffffb833));
+        g.drawText("v", arrowArea, juce::Justification::centred);
+    }
+
+    // 2. Aguja del Vúmetro (movimiento real del rider en dB: izq baja, der sube)
     {
         const float norm = juce::jlimit(-1.0f, 1.0f, displayGainDb / 14.0f);
         const float angle = norm * 0.72f;
@@ -393,7 +434,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawLine(pivotX, pivotY, tipX, tipY, 2.0f);
     }
 
-    // 2. Tira de LEDs ámbar con Peak Hold
+    // 3. Tira de LEDs ámbar con Peak Hold
     {
         const int numLeds = 22;
         const float normOut = juce::jlimit(0.0f, 1.0f, (displayOutDb + 48.0f) / 48.0f);
@@ -414,7 +455,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 3. Tapa del Fader motorizado + Trim manual (100% opaca)
+    // 4. Tapa del Fader motorizado + Trim manual (100% opaca)
     if (faderCapImage.isValid())
     {
         const float normFader = juce::jlimit(-1.0f, 1.0f, displayFaderDb / 12.0f);
@@ -449,25 +490,6 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
             g.setFont(juce::FontOptions(8.8f, juce::Font::bold));
             g.drawText(txt, badge, juce::Justification::centred);
         }
-    }
-
-    // 4. Barra discreta de Factory Presets justo encima del marco de SPEED
-    {
-        const auto& presets = BruceSwediensHandsAudioProcessor::getFactoryPresets();
-        const int idx = juce::jlimit(0, (int)presets.size() - 1, audioProcessor.getCurrentProgram());
-        const juce::String label = "PRESET: " + juce::String(presets[(size_t)idx].name);
-
-        g.setColour(juce::Colour(0xe6141618));
-        g.fillRoundedRectangle(presetBarArea.toFloat(), 3.0f);
-        g.setColour(juce::Colour(0xff6d5b3a));
-        g.drawRoundedRectangle(presetBarArea.toFloat(), 3.0f, 0.8f);
-
-        g.setColour(juce::Colour(0xffecd9b0));
-        g.setFont(juce::FontOptions(8.8f, juce::Font::bold));
-        g.drawText(label, presetBarArea.reduced(6, 0), juce::Justification::centredLeft);
-
-        g.setColour(juce::Colour(0xffffb833));
-        g.drawText("v", presetBarArea.removeFromRight(14), juce::Justification::centred);
     }
 
     // 5. Botones SPEED con iluminación ámbar clara + LED superior encendido
