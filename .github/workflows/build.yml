@@ -13,10 +13,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Limpiar y optimizar PNGs de Assets
+      - name: Optimizar PNGs de Assets
         run: |
           python3 -m pip install --upgrade pip
-          pip install "rembg[cpu]" pillow
+          pip install pillow
           python3 scripts/clean_assets.py
 
       - name: Configurar CMake (Universal Binary macOS)
@@ -29,10 +29,11 @@ jobs:
         run: |
           cmake --build build --config Release --target BruceSwediensHands_AU
 
-      - name: Empaquetar .component
+      - name: Firmar y empaquetar .component
         run: |
           mkdir -p release_output
           cp -R "build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component" release_output/
+          codesign --force --deep --sign - "release_output/Bruce Swediens Hands.component"
           cd release_output
           zip -r "../BruceSwediensHands_AU.zip" "Bruce Swediens Hands.component"
 
