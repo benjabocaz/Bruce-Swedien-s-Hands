@@ -42,7 +42,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BruceSwediensHandsAudioProce
         juce::StringArray { "Full", "Vocal", "Bass" }, 1));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
-        "push", "Upward Push", true)); // Upward compression under the hood
+        "push", "Upward Push", true));
+
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "faderTrim", "Manual Fader Trim", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
 
     return { params.begin(), params.end() };
 }
@@ -68,17 +71,23 @@ void BruceSwediensHandsAudioProcessor::prepareToPlay(double sampleRate, int /*sa
     rmsEnvSq = 0.0f;
     slowGainEnvDb = 0.0f;
     currentGainDb = 0.0f;
-    currentLinearGain = 1.0f;
+    currentTrimDb = apvts.getRawParameterValue("faderTrim")->load();
+    currentLinearGain = std::pow(10.0f, currentTrimDb * 0.05f);
     hangCounterMs = 0.0f;
     controlCounter = 0;
+
+    dcPrevIn[0] = dcPrevIn[1] = 0.0f;
+    dcPrevOut[0] = dcPrevOut[1] = 0.0f;
 
     hpFilter.reset();
     lpFilter.reset();
     lastScMode = -1;
 
     bool mixMode = apvts.getRawParameterValue("mixMode")->load() > 0.5f;
+    bool isBypassed = apvts.getRawParameterValue("bypass")->load() > 0.5f;
     lastMixMode = mixMode;
     modeMixBlend = mixMode ? 1.0f : 0.0f;
+    activeStageBlend = isBypassed ? 0.0f : 1.0f;
     setLatencySamples(mixMode ? lookaheadSamples : 0);
 }
 
@@ -110,15 +119,16 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
     const int numChannels = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
 
-    const bool isBypassed   = apvts.getRawParameterValue("bypass")->load() > 0.5f;
-    const bool isMixMode    = apvts.getRawParameterValue("mixMode")->load() > 0.5f;
-    const bool isPushOn     = apvts.getRawParameterValue("push")->load() > 0.5f;
-    const float targetDb    = apvts.getRawParameterValue("target")->load();
-    const float rangeDb     = apvts.getRawParameterValue("range")->load();
-    const float floorDb     = apvts.getRawParameterValue("floor")->load();
-    const float sensitivity = apvts.getRawParameterValue("sensitivity")->load() * 0.01f;
-    const int speedIdx      = (int)apvts.getRawParameterValue("speed")->load();
-    const int scMode        = (int)apvts.getRawParameterValue("scMode")->load();
+    const bool isBypassed    = apvts.getRawParameterValue("bypass")->load() > 0.5f;
+    const bool isMixMode     = apvts.getRawParameterValue("mixMode")->load() > 0.5f;
+    const bool isPushOn      = apvts.getRawParameterValue("push")->load() > 0.5f;
+    const float targetDb     = apvts.getRawParameterValue("target")->load();
+    const float rangeDb      = apvts.getRawParameterValue("range")->load();
+    const float floorDb      = apvts.getRawParameterValue("floor")->load();
+    const float sensitivity  = apvts.getRawParameterValue("sensitivity")->load() * 0.01f;
+    const float faderTrimDb  = apvts.getRawParameterValue("faderTrim")->load();
+    const int speedIdx       = (int)apvts.getRawParameterValue("speed")->load();
+    const int scMode         = (int)apvts.getRawParameterValue("scMode")->load();
 
     if (isMixMode != lastMixMode)
     {
@@ -128,10 +138,12 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
     updateSidechainFilters(scMode);
 
+    // Tablas con asimetría de mano humana (baja más rápido de lo que sube)
     static constexpr float rmsMsTable[5]   = { 15.0f,  30.0f,  60.0f,  120.0f, 250.0f };
-    static constexpr float atkMsTable[5]   = { 10.0f,  25.0f,  50.0f,  110.0f, 220.0f };
-    static constexpr float relMsTable[5]   = { 40.0f,  80.0f,  160.0f, 320.0f, 600.0f };
-    static constexpr float slewDbPerSec[5] = { 45.0f,  28.0f,  16.0f,  9.0f,   4.0f   };
+    static constexpr float atkMsTable[5]   = {  9.0f,  22.0f,  42.0f,  100.0f, 200.0f };
+    static constexpr float relMsTable[5]   = { 45.0f,  95.0f,  195.0f, 360.0f, 650.0f };
+    static constexpr float slewDownDbSec[5]= { 48.0f,  32.0f,  20.0f,  11.0f,  5.0f   };
+    static constexpr float slewUpDbSec[5]  = { 38.0f,  24.0f,  13.5f,  7.5f,   3.5f   };
 
     const int sp = juce::jlimit(0, 4, speedIdx);
     const float rmsAlpha         = 1.0f - std::exp(-1.0f / (float)(0.001 * rmsMsTable[sp] * currentSampleRate));
@@ -139,11 +151,26 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
     const float atkCoeff         = 1.0f - std::exp(-dtControl / (0.001f * atkMsTable[sp]));
     const float baseRelMs        = relMsTable[sp];
     const float floorReturnCoeff = 1.0f - std::exp(-dtControl / 0.180f);
+    const float trimSmoothCoeff  = 1.0f - std::exp(-dtControl / 0.025f);
     const float slowEnvCoeff     = 1.0f - std::exp(-dtControl / 0.650f);
-    const float maxDeltaDb       = slewDbPerSec[sp] * dtControl;
+    const float maxDownDeltaDb   = slewDownDbSec[sp] * dtControl;
+    const float maxUpDeltaDb     = slewUpDbSec[sp]   * dtControl;
 
-    const float targetBlend = isMixMode ? 1.0f : 0.0f;
-    const float blendStep   = 1.0f / std::max(1.0f, (float)(0.008 * currentSampleRate));
+    const float targetBlend      = isMixMode ? 1.0f : 0.0f;
+    const float targetActive     = isBypassed ? 0.0f : 1.0f;
+    const float blendStep        = 1.0f / std::max(1.0f, (float)(0.008 * currentSampleRate));
+
+    auto softLimitRange = [](float x, float limit) -> float
+    {
+        if (limit <= 0.001f) return 0.0f;
+        const float kneeStart = limit * 0.72f;
+        const float absX = std::abs(x);
+        if (absX <= kneeStart) return x;
+        const float head = limit - kneeStart;
+        const float excess = absX - kneeStart;
+        const float shaped = kneeStart + head * std::tanh(excess / head);
+        return (x >= 0.0f) ? shaped : -shaped;
+    };
 
     const int bufLen = lookaheadBuffer.getNumSamples();
     float peakOut = 0.0f;
@@ -157,6 +184,11 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
         else if (modeMixBlend > targetBlend)
             modeMixBlend = std::max(targetBlend, modeMixBlend - blendStep);
 
+        if (activeStageBlend < targetActive)
+            activeStageBlend = std::min(targetActive, activeStageBlend + blendStep);
+        else if (activeStageBlend > targetActive)
+            activeStageBlend = std::max(targetActive, activeStageBlend - blendStep);
+
         // 1. Suma mono estéreo-enlazada para el detector
         float detIn = buffer.getSample(0, i);
         if (numChannels > 1)
@@ -167,17 +199,19 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
         if (scMode != 0)
             detFiltered = lpFilter.process(hpFilter.process(detIn));
 
-        // 3. Envolvente RMS
-        rmsEnvSq += rmsAlpha * (detFiltered * detFiltered - rmsEnvSq);
+        // 3. Detector ciego a transientes ultracortos (protege consonantes/ataques) + Envolvente RMS
+        float instSq = detFiltered * detFiltered;
+        float cappedSq = std::min(instSq, std::max(rmsEnvSq * 6.0f, 1.0e-5f));
+        rmsEnvSq += rmsAlpha * (cappedSq - rmsEnvSq);
 
-        // 4. Cálculo del Rider + Upward Push a Control-Rate (cada 16 samples)
+        // 4. Cálculo del Rider + Upward Push + Soft-Knee a Control-Rate (cada 16 samples)
         if (controlCounter == 0)
         {
             float rmsDb = 10.0f * std::log10(std::max(rmsEnvSq, 1.0e-12f));
             float desiredGainDb = 0.0f;
             float activeCoeff = atkCoeff;
 
-            // Balística dependiente del programa: si hubo mucha reducción sostenida, relaja más suave
+            // Balística dependiente del programa
             slowGainEnvDb += slowEnvCoeff * (std::abs(currentGainDb) - slowGainEnvDb);
             float pdRelMs = baseRelMs * (1.0f + juce::jlimit(0.0f, 1.0f, slowGainEnvDb / 10.0f) * 0.65f);
             float relCoeff = 1.0f - std::exp(-dtControl / (0.001f * pdRelMs));
@@ -211,16 +245,15 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
                 float errorDb = diffDb * sensitivity;
 
-                // Upward Compression under the hood (PUSH):
-                // Levanta frases suaves por encima del Floor con mayor autoridad y suavidad
+                // Upward Compression under the hood (PUSH)
                 if (isPushOn && errorDb > 0.0f)
                 {
-                    // Factor suave cerca del Floor para no levantar ruido de sala de golpe
                     float aboveFloor = juce::jlimit(0.0f, 1.0f, (rmsDb - floorDb) / 6.0f);
                     errorDb *= (1.0f + 0.38f * aboveFloor);
                 }
 
-                desiredGainDb = juce::jlimit(-rangeDb, rangeDb, errorDb);
+                // Soft-Knee en el tope de RANGE (respiración emocional)
+                desiredGainDb = softLimitRange(errorDb, rangeDb);
 
                 if (desiredGainDb < currentGainDb)
                 {
@@ -228,16 +261,23 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
                 }
                 else
                 {
-                    // Si PUSH está activo y el fader sube, responde un poco más ágil para atrapar frases bajas
-                    activeCoeff = isPushOn ? (1.0f - std::exp(-dtControl / (0.001f * (pdRelMs * 0.72f)))) : relCoeff;
+                    activeCoeff = isPushOn
+                        ? (1.0f - std::exp(-dtControl / (0.001f * (pdRelMs * 0.72f))))
+                        : relCoeff;
                 }
             }
 
             float nextGainDb = currentGainDb + activeCoeff * (desiredGainDb - currentGainDb);
-            float delta = juce::jlimit(-maxDeltaDb, maxDeltaDb, nextGainDb - currentGainDb);
+            float rawDelta = nextGainDb - currentGainDb;
+            float delta = juce::jlimit(-maxDownDeltaDb, maxUpDeltaDb, rawDelta);
             currentGainDb += delta;
 
-            targetLinearGain = std::pow(10.0f, currentGainDb * 0.05f);
+            // Suavizado del Trim manual del fader
+            const float targetTrim = isBypassed ? 0.0f : faderTrimDb;
+            currentTrimDb += trimSmoothCoeff * (targetTrim - currentTrimDb);
+
+            const float totalGainDb = currentGainDb + currentTrimDb;
+            targetLinearGain = std::pow(10.0f, totalGainDb * 0.05f);
             gainStep = (targetLinearGain - currentLinearGain) / (float)controlBlockSize;
         }
 
@@ -246,7 +286,7 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
         currentLinearGain += gainStep;
 
-        // 5. Lookahead con crossfade sin clics + aplicación de ganancia
+        // 5. Lookahead + Ganancia + Console Silk + Tape Soft-Ceiling (-0.5 dBFS)
         int readPos = (writePos - lookaheadSamples + bufLen) % bufLen;
 
         for (int ch = 0; ch < numChannels; ++ch)
@@ -256,7 +296,37 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
             float delayedSample = lookaheadBuffer.getSample(ch, readPos);
             float mixedSource = inSample + modeMixBlend * (delayedSample - inSample);
-            float outSample = mixedSource * currentLinearGain;
+            float cleanOut = mixedSource * currentLinearGain;
+            float processed = cleanOut;
+
+            if (activeStageBlend > 0.0001f)
+            {
+                // Console Silk: micro-armónicos pares e impares casi invisibles
+                const float x = processed;
+                const float x2 = x * x;
+                const float silkRaw = x + 0.0045f * x2 - 0.012f * (x2 * x);
+
+                // DC Blocker ultra liviano (~5 Hz)
+                const int dcIdx = (ch < 2) ? ch : 0;
+                const float dcOut = silkRaw - dcPrevIn[dcIdx] + 0.9993f * dcPrevOut[dcIdx];
+                dcPrevIn[dcIdx] = silkRaw;
+                dcPrevOut[dcIdx] = dcOut;
+                processed = dcOut;
+
+                // Tape Soft-Ceiling (-0.5 dBFS ≈ 0.944) con curva racional sin trigonométricas
+                constexpr float ceiling = 0.944f;
+                constexpr float thresh  = 0.820f;
+                const float absS = std::abs(processed);
+                if (absS > thresh)
+                {
+                    constexpr float head = ceiling - thresh;
+                    const float excess = absS - thresh;
+                    const float shaped = thresh + head * (excess / (excess + head));
+                    processed = (processed >= 0.0f) ? shaped : -shaped;
+                }
+            }
+
+            float outSample = cleanOut + activeStageBlend * (processed - cleanOut);
             buffer.setSample(ch, i, outSample);
 
             float absOut = std::abs(outSample);
@@ -269,6 +339,7 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
     }
 
     uiGainDb.store(currentGainDb, std::memory_order_relaxed);
+    uiFaderDb.store(juce::jlimit(-12.0f, 12.0f, currentGainDb + currentTrimDb), std::memory_order_relaxed);
     uiOutputDb.store(20.0f * std::log10(std::max(peakOut, 1.0e-5f)), std::memory_order_relaxed);
 }
 
