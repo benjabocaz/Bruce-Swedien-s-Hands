@@ -1,47 +1,35 @@
-name: Build Bruce Swediens Hands AU
+name: Build Bruce Swediens Hands (AU)
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - "**"
   workflow_dispatch:
 
 jobs:
-  build-macos:
+  build-macos-au:
     runs-on: macos-15-intel
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - name: Optimizar PNGs de Assets
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64"
+
+      - name: Build AU Plugin
+        run: cmake --build build --config Release --target BruceSwediensHands_AU --parallel
+
+      - name: Clean, Sign and Package AU
         run: |
-          python3 -m venv .venv
-          source .venv/bin/activate
-          python -m pip install --upgrade pip
-          pip install pillow
-          python scripts/clean_assets.py
-          deactivate
+          AU_PATH="build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component"
+          xattr -cr "$AU_PATH"
+          codesign --force --deep --sign - "$AU_PATH"
+          mkdir -p dist
+          cp -R "$AU_PATH" "dist/Bruce Swediens Hands.component"
+          cd dist
+          zip -ry "../BruceSwediensHands_AU.zip" "Bruce Swediens Hands.component"
 
-      - name: Configurar CMake (Universal Binary macOS)
-        run: |
-          cmake -B build -G Xcode \
-            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET="11.0"
-
-      - name: Compilar Audio Unit (.component)
-        run: |
-          cmake --build build --config Release --target BruceSwediensHands_AU
-
-      - name: Firmar y empaquetar .component
-        run: |
-          mkdir -p release_output
-          cp -R "build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component" release_output/
-          codesign --force --deep --sign - "release_output/Bruce Swediens Hands.component"
-          cd release_output
-          zip -r "../BruceSwediensHands_AU.zip" "Bruce Swediens Hands.component"
-
-      - name: Subir Artifact descargable
-        uses: actions/upload-artifact@v4
+      - name: Upload AU Artifact
+        uses: actions/upload-artifact@v6
         with:
-          name: BruceSwediensHands-macOS-AU
+          name: BruceSwediensHands-AU
           path: BruceSwediensHands_AU.zip
