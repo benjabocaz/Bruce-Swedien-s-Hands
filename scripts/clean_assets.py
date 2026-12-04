@@ -15,9 +15,21 @@ for filename in ELEMENTS_TO_CLEAN:
     path = os.path.join(ASSETS_DIR, filename)
     if os.path.exists(path):
         img = Image.open(path).convert("RGBA")
-        # Recorta espacio transparente sobrante si existe canal alfa
+        pixels = img.load()
+        w, h = img.size
+
+        # Si el píxel de la esquina superior izquierda es gris neutro tipo cuadrícula (R≈G≈B)
+        # hacemos transparentes los píxeles grises neutros claros/medios de fondo
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = pixels[x, y]
+                max_rg = abs(r - g)
+                max_gb = abs(g - b)
+                if max_rg <= 10 and max_gb <= 10 and r >= 110:
+                    pixels[x, y] = (r, g, b, 0)
+
         bbox = img.getbbox()
         if bbox:
             img = img.crop(bbox)
         img.save(path, "PNG", optimize=True)
-        print(f"{filename} recortado y optimizado.")
+        print(f"{filename} procesado y recortado.")
