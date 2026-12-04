@@ -77,7 +77,8 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    std::atomic<float> uiGainDb { 0.0f };
+    std::atomic<float> uiGainDb  { 0.0f };   // Movimiento real del rider (aguja VU GR)
+    std::atomic<float> uiFaderDb { 0.0f };   // Posición visual total del fader (rider + trim manual)
     std::atomic<float> uiOutputDb { -60.0f };
 
 private:
@@ -91,14 +92,20 @@ private:
     int writePos = 0;
     bool lastMixMode = false;
     float modeMixBlend = 1.0f;
+    float activeStageBlend = 1.0f; // Crossfade sin clics para Console Silk / Tape Ceiling en Bypass
 
     float rmsEnvSq = 0.0f;
-    float slowGainEnvDb = 0.0f; // Para balística dependiente del programa
+    float slowGainEnvDb = 0.0f;
     float currentGainDb = 0.0f;
+    float currentTrimDb = 0.0f;
     float currentLinearGain = 1.0f;
     float hangCounterMs = 0.0f;
     int controlCounter = 0;
     static constexpr int controlBlockSize = 16;
+
+    // DC Blocker ligero para Console Silk (2 canales)
+    float dcPrevIn[2]  = { 0.0f, 0.0f };
+    float dcPrevOut[2] = { 0.0f, 0.0f };
 
     void updateSidechainFilters(int scMode);
 
