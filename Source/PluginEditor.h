@@ -45,10 +45,11 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
     void timerCallback() override;
-    void setupKnob(juce::Slider& s);
+    void setupKnob(juce::Slider& s, const juce::String& paramId);
 
     BruceSwediensHandsAudioProcessor& audioProcessor;
 
@@ -59,17 +60,17 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         targetAtt, rangeAtt, floorAtt, sensitivityAtt;
 
-    // Áreas interactivas y dinámicas (en coordenadas base 800x450)
     juce::Rectangle<int> vuArea       { 92, 98, 190, 150 };
     juce::Rectangle<int> faderArea    { 368, 105, 92, 290 };
     juce::Rectangle<int> bypassArea   { 96, 286, 46, 42 };
     juce::Rectangle<int> modeArea     { 96, 372, 46, 42 };
-    juce::Rectangle<int> scLedArea    { 230, 268, 48, 22 };
+    juce::Rectangle<int> scLedArea    { 230, 268, 56, 22 };
     juce::Rectangle<int> speedAreas[5];
 
-    // Estado suavizado para animaciones fluidas a 30 FPS
     float displayGainDb = 0.0f;
     float displayOutDb = -60.0f;
+    float peakHoldOutDb = -60.0f;
+    int peakHoldFrames = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BruceSwediensHandsAudioProcessorEditor)
 };
