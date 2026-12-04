@@ -59,20 +59,38 @@ juce::Image BruceSwediensHandsAudioProcessorEditor::cleanKnobImage(const juce::I
     return cropped;
 }
 
+const BruceSwediensHandsAudioProcessorEditor::SharedAssets&
+BruceSwediensHandsAudioProcessorEditor::getSharedAssets()
+{
+    // 1 sola copia en RAM compartida entre todas las instancias abiertas en Logic Pro
+    static SharedAssets assets = []()
+    {
+        SharedAssets a;
+        a.bgImage = juce::ImageCache::getFromMemory(BinaryData::background_png, BinaryData::background_pngSize);
+
+        auto rawFader  = juce::ImageCache::getFromMemory(BinaryData::fader_cap_png, BinaryData::fader_cap_pngSize);
+        auto rawKnob   = juce::ImageCache::getFromMemory(BinaryData::knob_png,      BinaryData::knob_pngSize);
+        auto rawBtnOn  = juce::ImageCache::getFromMemory(BinaryData::btn_on_png,    BinaryData::btn_on_pngSize);
+        auto rawBtnOff = juce::ImageCache::getFromMemory(BinaryData::btn_off_png,   BinaryData::btn_off_pngSize);
+
+        a.faderCapImage = cropRelative(rawFader, 0.312f, 0.172f, 0.376f, 0.656f);
+        a.knobImage     = cleanKnobImage(rawKnob);
+        a.btnOnImage    = cropRelative(rawBtnOn,  0.212f, 0.212f, 0.576f, 0.576f);
+        a.btnOffImage   = cropRelative(rawBtnOff, 0.212f, 0.212f, 0.576f, 0.576f);
+        return a;
+    }();
+    return assets;
+}
+
 BruceSwediensHandsAudioProcessorEditor::BruceSwediensHandsAudioProcessorEditor(BruceSwediensHandsAudioProcessor& p)
     : AudioProcessorEditor(&p), audioProcessor(p)
 {
-    bgImage = juce::ImageCache::getFromMemory(BinaryData::background_png, BinaryData::background_pngSize);
-
-    auto rawFader  = juce::ImageCache::getFromMemory(BinaryData::fader_cap_png, BinaryData::fader_cap_pngSize);
-    auto rawKnob   = juce::ImageCache::getFromMemory(BinaryData::knob_png,      BinaryData::knob_pngSize);
-    auto rawBtnOn  = juce::ImageCache::getFromMemory(BinaryData::btn_on_png,    BinaryData::btn_on_pngSize);
-    auto rawBtnOff = juce::ImageCache::getFromMemory(BinaryData::btn_off_png,   BinaryData::btn_off_pngSize);
-
-    faderCapImage = cropRelative(rawFader, 0.312f, 0.172f, 0.376f, 0.656f);
-    knobImage     = cleanKnobImage(rawKnob);
-    btnOnImage    = cropRelative(rawBtnOn,  0.212f, 0.212f, 0.576f, 0.576f);
-    btnOffImage   = cropRelative(rawBtnOff, 0.212f, 0.212f, 0.576f, 0.576f);
+    const auto& assets = getSharedAssets();
+    bgImage       = assets.bgImage;
+    faderCapImage = assets.faderCapImage;
+    knobImage     = assets.knobImage;
+    btnOnImage    = assets.btnOnImage;
+    btnOffImage   = assets.btnOffImage;
 
     knobLnf = std::make_unique<VintageKnobLookAndFeel>(knobImage);
 
@@ -159,7 +177,6 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
     const bool bypassed    = audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f;
     const float targetOut  = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
 
-    // El fader combina en tiempo real el movimiento del rider + el trim manual (funciona incluso en stop)
     const float targetFader = juce::jlimit(-12.0f, 12.0f, (bypassed ? 0.0f : targetGain) + trimDb);
 
     displayGainDb += 0.35f * (targetGain - displayGainDb);
@@ -191,8 +208,23 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
             repaint(readoutArea);
     }
 
-    repaint(vuArea);
-    repaint(faderArea);
+    // Dirty-flag repaint: 0% GPU cuando la aguja, el fader y los LEDs están quietos
+    if (std::abs(displayGainDb - lastPaintedGainDb) > 0.04f)
+    {
+        lastPaintedGainDb = displayGainDb;
+        repaint(vuArea);
+    }
+
+    if (isDraggingFader
+        || std::abs(displayFaderDb - lastPaintedFaderDb) > 0.04f
+        || std::abs(displayOutDb   - lastPaintedOutDb)   > 0.15f
+        || std::abs(peakHoldOutDb  - lastPaintedHoldDb)  > 0.15f)
+    {
+        lastPaintedFaderDb = displayFaderDb;
+        lastPaintedOutDb   = displayOutDb;
+        lastPaintedHoldDb  = peakHoldOutDb;
+        repaint(faderArea);
+    }
 }
 
 void BruceSwediensHandsAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
@@ -319,7 +351,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
     if (bgImage.isValid())
         g.drawImage(bgImage, getLocalBounds().toFloat());
 
-    // 1. Aguja del Vúmetro (movimiento real del rider en dB)
+    // 1. Aguja del Vúmetro (movimiento real del rider en dB: izq baja, der sube)
     {
         const float norm = juce::jlimit(-1.0f, 1.0f, displayGainDb / 14.0f);
         const float angle = norm * 0.72f;
@@ -356,7 +388,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 3. Tapa del Fader motorizado + Trim manual (100% opaca y respuesta inmediata)
+    // 3. Tapa del Fader motorizado + Trim manual (100% opaca)
     if (faderCapImage.isValid())
     {
         const float normFader = juce::jlimit(-1.0f, 1.0f, displayFaderDb / 12.0f);
@@ -452,7 +484,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
     drawToggleLever(bypassArea, audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f);
     drawToggleLever(modeArea,   audioProcessor.apvts.getRawParameterValue("mixMode")->load() > 0.5f);
 
-    // 6. Visor discreto de valor en dB / % (aparece al mover perillas o fader)
+    // 6. Visor discreto de valor en dB / %
     if (readoutFrames > 0 && activeReadoutText.isNotEmpty())
     {
         g.setColour(juce::Colour(0xe6141618));
