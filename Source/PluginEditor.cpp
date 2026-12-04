@@ -1,427 +1,215 @@
 #include "PluginEditor.h"
+#include <cmath>
 
-void ConsoleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                                           float sliderPosProportional, float rotaryStartAngle,
-                                           float rotaryEndAngle, juce::Slider& slider)
+BruceSwediensHandsAudioProcessorEditor::BruceSwediensHandsAudioProcessorEditor(BruceSwediensHandsAudioProcessor& p)
+    : AudioProcessorEditor(&p), audioProcessor(p)
 {
-    auto bounds = juce::Rectangle<float> (static_cast<float> (x), static_cast<float> (y),
-                                          static_cast<float> (width), static_cast<float> (height));
-    const float diameter = std::min (bounds.getWidth(), bounds.getHeight()) - 8.0f;
-    if (diameter <= 10.0f)
-        return;
+    bgImage       = juce::ImageCache::getFromMemory(BinaryData::background_png, BinaryData::background_pngSize);
+    faderCapImage = juce::ImageCache::getFromMemory(BinaryData::fader_cap_png,  BinaryData::fader_cap_pngSize);
+    knobImage     = juce::ImageCache::getFromMemory(BinaryData::knob_png,       BinaryData::knob_pngSize);
+    btnOnImage    = juce::ImageCache::getFromMemory(BinaryData::btn_on_png,     BinaryData::btn_on_pngSize);
+    btnOffImage   = juce::ImageCache::getFromMemory(BinaryData::btn_off_png,    BinaryData::btn_off_pngSize);
 
-    const float radius = diameter * 0.5f;
-    const float cx = bounds.getCentreX();
-    const float cy = bounds.getCentreY() - 2.0f;
-    const float angle = rotaryStartAngle + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
+    knobLnf = std::make_unique<VintageKnobLookAndFeel>(knobImage);
 
-    const int numTicks = 11;
-    g.setColour (juce::Colour (0xff9b8a70).withAlpha (0.65f));
-    for (int i = 0; i < numTicks; ++i)
-    {
-        const float t = static_cast<float> (i) / static_cast<float> (numTicks - 1);
-        const float tickAngle = rotaryStartAngle + t * (rotaryEndAngle - rotaryStartAngle) - juce::MathConstants<float>::halfPi;
-        const float rOuter = radius + 4.5f;
-        const float rInner = radius + 1.5f;
-        g.drawLine (cx + std::cos (tickAngle) * rInner,
-                    cy + std::sin (tickAngle) * rInner,
-                    cx + std::cos (tickAngle) * rOuter,
-                    cy + std::sin (tickAngle) * rOuter, 1.1f);
-    }
+    setupKnob(targetSlider);
+    setupKnob(rangeSlider);
+    setupKnob(floorSlider);
+    setupKnob(sensitivitySlider);
 
-    g.setColour (juce::Colours::black.withAlpha (0.65f));
-    g.fillEllipse (cx - radius, cy - radius + 2.0f, diameter, diameter);
+    targetAtt      = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.apvts, "target", targetSlider);
+    rangeAtt       = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.apvts, "range", rangeSlider);
+    floorAtt       = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.apvts, "floor", floorSlider);
+    sensitivityAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.apvts, "sensitivity", sensitivitySlider);
 
-    juce::ColourGradient bodyGrad (juce::Colour (0xff3c352f), cx - radius * 0.4f, cy - radius * 0.4f,
-                                   juce::Colour (0xff171310), cx + radius * 0.5f, cy + radius * 0.5f, false);
-    g.setGradientFill (bodyGrad);
-    g.fillEllipse (cx - radius, cy - radius, diameter, diameter);
+    // Coordenadas de los 5 botones de SPEED
+    const int btnX[5] = { 508, 551, 595, 639, 682 };
+    for (int i = 0; i < 5; ++i)
+        speedAreas[i] = juce::Rectangle<int>(btnX[i], 346, 40, 40);
 
-    const float capRadius = radius * 0.72f;
-    const juce::Colour capCol = slider.findColour (juce::Slider::rotarySliderFillColourId);
-    g.setColour (capCol);
-    g.fillEllipse (cx - capRadius, cy - capRadius, capRadius * 2.0f, capRadius * 2.0f);
-
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.drawEllipse (cx - capRadius, cy - capRadius, capRadius * 2.0f, capRadius * 2.0f, 1.0f);
-
-    const float ptrAngle = angle - juce::MathConstants<float>::halfPi;
-    g.setColour (juce::Colour (0xfffbf4e4));
-    g.drawLine (cx + std::cos (ptrAngle) * (capRadius * 0.25f),
-                cy + std::sin (ptrAngle) * (capRadius * 0.25f),
-                cx + std::cos (ptrAngle) * (capRadius * 0.92f),
-                cy + std::sin (ptrAngle) * (capRadius * 0.92f), 2.2f);
+    setSize(800, 450);
+    startTimerHz(30); // 30 FPS: fluido y consumo mínimo de GPU
 }
 
-void ConsoleLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
-                                     int, int, int, int, juce::ComboBox& box)
+BruceSwediensHandsAudioProcessorEditor::~BruceSwediensHandsAudioProcessorEditor()
 {
-    auto r = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (width), static_cast<float> (height));
-
-    juce::ColourGradient winGrad (juce::Colour (0xff1c1610), 0.0f, 0.0f,
-                                  juce::Colour (0xff0d0a07), 0.0f, r.getHeight(), false);
-    g.setGradientFill (winGrad);
-    g.fillRoundedRectangle (r, 4.0f);
-
-    g.setColour (juce::Colour (0xff6e573b));
-    g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.1f);
-
-    const float arrowX = r.getRight() - 13.0f;
-    const float arrowY = r.getCentreY();
-    juce::Path tri;
-    tri.addTriangle (arrowX - 3.5f, arrowY - 2.5f,
-                     arrowX + 3.5f, arrowY - 2.5f,
-                     arrowX,        arrowY + 3.0f);
-    g.setColour (juce::Colour (0xffe8b75c));
-    g.fillPath (tri);
-
-    g.setColour (juce::Colour (0xfff6c76b));
-    g.setFont (juce::Font (juce::FontOptions (11.5f).withStyle ("Bold")));
-    g.drawText (box.getText(), r.reduced (9.0f, 2.0f).withTrimmedRight (15.0f),
-                juce::Justification::centredLeft, true);
+    stopTimer();
+    targetSlider.setLookAndFeel(nullptr);
+    rangeSlider.setLookAndFeel(nullptr);
+    floorSlider.setLookAndFeel(nullptr);
+    sensitivitySlider.setLookAndFeel(nullptr);
 }
 
-void ConsoleLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
-                                       bool, bool)
+void BruceSwediensHandsAudioProcessorEditor::setupKnob(juce::Slider& s)
 {
-    auto r = button.getLocalBounds().toFloat();
-    const bool active = button.getToggleState();
-    const juce::Colour ledCol = button.findColour (juce::ToggleButton::tickColourId);
-
-    g.setColour (juce::Colour (0xff171310));
-    g.fillRoundedRectangle (r, 4.0f);
-
-    g.setColour (active ? ledCol.withAlpha (0.85f) : juce::Colour (0xff4d3e2d));
-    g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.1f);
-
-    const float ledSize = 9.0f;
-    const float ledX = r.getX() + 9.0f;
-    const float ledY = r.getCentreY() - ledSize * 0.5f;
-
-    if (active)
-    {
-        g.setColour (ledCol.withAlpha (0.35f));
-        g.fillEllipse (ledX - 3.0f, ledY - 3.0f, ledSize + 6.0f, ledSize + 6.0f);
-    }
-
-    g.setColour (active ? ledCol : juce::Colour (0xff2e261f));
-    g.fillEllipse (ledX, ledY, ledSize, ledSize);
-
-    g.setColour (active ? juce::Colour (0xfffaf1de) : juce::Colour (0xffb5a388));
-    g.setFont (juce::Font (juce::FontOptions (10.5f).withStyle ("Bold")));
-    g.drawText (button.getButtonText(),
-                r.withTrimmedLeft (ledX + ledSize + 6.0f).withTrimmedRight (6.0f),
-                juce::Justification::centredLeft, true);
+    s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    s.setLookAndFeel(knobLnf.get());
+    addAndMakeVisible(s);
 }
 
-// ============================================================================
-// HarrisonFaderStrip
-// ============================================================================
-HarrisonFaderStrip::HarrisonFaderStrip (BruceSwedienRiderProcessor& proc)
-    : processor (proc)
+void BruceSwediensHandsAudioProcessorEditor::resized()
 {
-    startTimerHz (30);
+    targetSlider.setBounds(513, 124, 72, 72);
+    rangeSlider.setBounds(642, 124, 72, 72);
+    floorSlider.setBounds(582, 219, 66, 66);
+    sensitivitySlider.setBounds(218, 316, 72, 72);
 }
 
-void HarrisonFaderStrip::timerCallback()
+void BruceSwediensHandsAudioProcessorEditor::timerCallback()
 {
-    const float targetRide = processor.getRideOffsetDb();
-    const float targetLvl  = processor.getOutputLevelDb();
+    const float targetGain = audioProcessor.uiGainDb.load(std::memory_order_relaxed);
+    const float targetOut  = audioProcessor.uiOutputDb.load(std::memory_order_relaxed);
 
-    displayedRideDb  += 0.28f * (targetRide - displayedRideDb);
-    displayedLevelDb += 0.35f * (targetLvl - displayedLevelDb);
-    repaint();
+    // Balística analógica suave para la aguja del VU y el fader
+    displayGainDb += 0.35f * (targetGain - displayGainDb);
+    displayOutDb  += 0.30f * (targetOut  - displayOutDb);
+
+    // Repintado parcial: solo las zonas que se mueven
+    repaint(vuArea);
+    repaint(faderArea);
 }
 
-void HarrisonFaderStrip::paint (juce::Graphics& g)
+void BruceSwediensHandsAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
 {
-    auto bounds = getLocalBounds().toFloat();
+    auto pos = e.getPosition();
 
-    g.setColour (juce::Colour (0xff14110f));
-    g.fillRoundedRectangle (bounds, 6.0f);
-    g.setColour (juce::Colour (0xff524230));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.1f);
-
-    auto faderArea = bounds.removeFromLeft (bounds.getWidth() * 0.54f).reduced (8.0f, 12.0f);
-
-    g.setColour (juce::Colour (0xffe8c27a));
-    g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
-    g.drawText ("dB", faderArea.removeFromTop (16.0f).removeFromLeft (28.0f), juce::Justification::centredRight);
-
-    auto scaleArea = faderArea.removeFromLeft (28.0f);
-    g.setColour (juce::Colour (0xffd5c4a7));
-    g.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));
-
-    static constexpr std::array<const char*, 5> dbMarks { "+12", "+6", "0", "-6", "-12" };
+    // 1. Botones SPEED
     for (int i = 0; i < 5; ++i)
     {
-        const float yPos = scaleArea.getY() + (static_cast<float> (i) / 4.0f) * scaleArea.getHeight();
-        g.drawText (dbMarks[static_cast<size_t> (i)], static_cast<int> (scaleArea.getX()),
-                    static_cast<int> (yPos - 6.0f), 26, 12, juce::Justification::centredRight);
-    }
-
-    auto trackArea = faderArea.reduced (14.0f, 6.0f);
-    g.setColour (juce::Colour (0xff080605));
-    g.fillRoundedRectangle (trackArea.getCentreX() - 4.0f, trackArea.getY(), 8.0f, trackArea.getHeight(), 3.0f);
-
-    const float zeroY = trackArea.getCentreY();
-    g.setColour (juce::Colour (0xffe8c27a).withAlpha (0.45f));
-    g.drawHorizontalLine (static_cast<int> (zeroY), trackArea.getX() - 4.0f, trackArea.getRight() + 4.0f);
-
-    const float clampedRide = std::clamp (displayedRideDb, -12.0f, 12.0f);
-    const float normPos = 0.5f - (clampedRide / 24.0f);
-    const float capY = trackArea.getY() + normPos * trackArea.getHeight();
-
-    const float barTop = std::min (zeroY, capY);
-    const float barH   = std::abs (capY - zeroY);
-    g.setColour ((clampedRide >= 0.0f ? juce::Colour (0xfff2b84b) : juce::Colour (0xffd97848)).withAlpha (0.40f));
-    g.fillRect (trackArea.getCentreX() - 3.0f, barTop, 6.0f, barH);
-
-    juce::Rectangle<float> cap (trackArea.getCentreX() - 21.0f, capY - 12.0f, 42.0f, 24.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.70f));
-    g.fillRoundedRectangle (cap.translated (0.0f, 2.0f), 3.0f);
-
-    juce::ColourGradient capGrad (juce::Colour (0xff473b31), cap.getX(), cap.getY(),
-                                  juce::Colour (0xff231c17), cap.getX(), cap.getBottom(), false);
-    g.setGradientFill (capGrad);
-    g.fillRoundedRectangle (cap, 3.0f);
-
-    g.setColour (juce::Colour (0xff9e7d52));
-    g.drawRoundedRectangle (cap, 3.0f, 1.1f);
-    g.setColour (juce::Colour (0xfffaf0dc));
-    g.drawHorizontalLine (static_cast<int> (cap.getCentreY()), cap.getX() + 4.0f, cap.getRight() - 4.0f);
-
-    auto meterArea = bounds.reduced (8.0f, 12.0f);
-    juce::String rideText = (displayedRideDb >= 0.0f ? "+" : "") + juce::String (displayedRideDb, 1) + " dB";
-    g.setColour (juce::Colour (0xfff5c469));
-    g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
-    g.drawText (rideText, meterArea.removeFromTop (16.0f), juce::Justification::centred);
-
-    const int numLeds = 24;
-    const float normLvl = std::clamp ((displayedLevelDb + 48.0f) / 48.0f, 0.0f, 1.0f);
-    const int litCount = static_cast<int> (std::round (normLvl * static_cast<float> (numLeds)));
-
-    const float gap = 2.5f;
-    const float ledH = std::max (2.0f, (meterArea.getHeight() - gap * (numLeds - 1)) / static_cast<float> (numLeds));
-    const float colW = std::min (12.0f, (meterArea.getWidth() - 10.0f) * 0.45f);
-    const float colGap = 4.0f;
-    const float leftColX = meterArea.getCentreX() - colW - colGap * 0.5f;
-    const float rightColX = meterArea.getCentreX() + colGap * 0.5f;
-
-    for (int idx = 0; idx < numLeds; ++idx)
-    {
-        const int fromBottom = (numLeds - 1) - idx;
-        const bool lit = fromBottom < litCount;
-        const float y = meterArea.getY() + static_cast<float> (idx) * (ledH + gap);
-
-        juce::Colour c = juce::Colour (0xff261e15);
-        if (lit)
+        if (speedAreas[i].contains(pos))
         {
-            if (idx < 4) c = juce::Colour (0xffe05a36);
-            else if (idx < 10) c = juce::Colour (0xfff7c354);
-            else c = juce::Colour (0xffe09c38);
+            if (auto* param = audioProcessor.apvts.getParameter("speed"))
+                param->setValueNotifyingHost(param->convertTo0to1((float)i));
+            repaint();
+            return;
         }
+    }
 
-        g.setColour (c);
-        g.fillRoundedRectangle (leftColX,  y, colW, ledH, 1.2f);
-        g.fillRoundedRectangle (rightColX, y, colW, ledH, 1.2f);
+    // 2. Switch BYPASS (IN / OUT)
+    if (bypassArea.contains(pos))
+    {
+        if (auto* param = audioProcessor.apvts.getParameter("bypass"))
+            param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+        repaint(bypassArea);
+        return;
+    }
+
+    // 3. Switch MODE (TRACK / MIX)
+    if (modeArea.contains(pos))
+    {
+        if (auto* param = audioProcessor.apvts.getParameter("mixMode"))
+            param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+        repaint(modeArea);
+        return;
+    }
+
+    // 4. Botón LED discreto Sidechain Focus (FULL -> VOCAL -> BASS)
+    if (scLedArea.contains(pos))
+    {
+        if (auto* param = audioProcessor.apvts.getParameter("scMode"))
+        {
+            int next = ((int)audioProcessor.apvts.getRawParameterValue("scMode")->load() + 1) % 3;
+            param->setValueNotifyingHost(param->convertTo0to1((float)next));
+        }
+        repaint(scLedArea);
     }
 }
 
-// ============================================================================
-// BruceSwedienRiderEditor
-// ============================================================================
-BruceSwedienRiderEditor::BruceSwedienRiderEditor (BruceSwedienRiderProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p), faderStrip (p)
+void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    setLookAndFeel (&consoleLnf);
-    setSize (480, 600);
-    addAndMakeVisible (faderStrip);
+    // 1. Fondo estático
+    if (bgImage.isValid())
+        g.drawImage(bgImage, getLocalBounds().toFloat());
 
-    prevSourceBtn.onClick = [this] { stepSource (-1); };
-    nextSourceBtn.onClick = [this] { stepSource (1); };
-    addAndMakeVisible (prevSourceBtn);
-    addAndMakeVisible (nextSourceBtn);
-
-    configureCombo (sourceBox, sourceLbl, "SOURCE");
-    sourceBox.addItemList ({
-        "Vocals", "Vocal Bus", "Bass", "Guitar", "Acoustic / Strings",
-        "Drum Bus", "Drum Machine", "Keys", "Synth", "Master Bus"
-    }, 1);
-
-    configureCombo (workflowBox, workflowLbl, "MODE");
-    workflowBox.addItemList ({ "Tracking", "Mixing" }, 1);
-
-    configureCombo (channelBox, channelLbl, "CHANNEL");
-    channelBox.addItemList ({ "Auto", "Mono", "Stereo" }, 1);
-
-    configureCombo (speedBox, speedLbl, "SPEED");
-    speedBox.addItemList ({ "Super Fast", "Fast", "Natural", "Slow", "Super Slow" }, 1);
-
-    configureCombo (preampBox, preampLbl, "PREAMP");
-    preampBox.addItemList ({ "Clean", "Harrison 32C", "Neve", "API" }, 1);
-
-    configureKnob (amountSlider, amountLbl, "AMOUNT", juce::Colour (0xffc94c38));
-    configureKnob (floorSlider,  floorLbl,  "FLOOR",  juce::Colour (0xff4782b8));
-    configureKnob (gainSlider,   gainLbl,   "GAIN",   juce::Colour (0xffe0a846));
-
-    rideBtn.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xfff2b84b));
-    pocketBtn.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff67b868));
-    addAndMakeVisible (rideBtn);
-    addAndMakeVisible (pocketBtn);
-
-    auto& v = audioProcessor.apvts;
-    sourceAtt   = std::make_unique<ComboAtt>  (v, "source", sourceBox);
-    workflowAtt = std::make_unique<ComboAtt>  (v, "workflow", workflowBox);
-    channelAtt  = std::make_unique<ComboAtt>  (v, "channelMode", channelBox);
-    speedAtt    = std::make_unique<ComboAtt>  (v, "speed", speedBox);
-    preampAtt   = std::make_unique<ComboAtt>  (v, "preamp", preampBox);
-    amountAtt   = std::make_unique<SliderAtt> (v, "amount", amountSlider);
-    floorAtt    = std::make_unique<SliderAtt> (v, "floor", floorSlider);
-    gainAtt     = std::make_unique<SliderAtt> (v, "gain", gainSlider);
-    pocketAtt   = std::make_unique<ButtonAtt> (v, "pocket", pocketBtn);
-    rideAtt     = std::make_unique<ButtonAtt> (v, "ride", rideBtn);
-}
-
-BruceSwedienRiderEditor::~BruceSwedienRiderEditor()
-{
-    setLookAndFeel (nullptr);
-}
-
-void BruceSwedienRiderEditor::stepSource (int delta)
-{
-    const int numItems = sourceBox.getNumItems();
-    if (numItems <= 0)
-        return;
-
-    const int curIdx = std::max (0, sourceBox.getSelectedItemIndex());
-    const int nextIdx = (curIdx + delta + numItems) % numItems;
-    sourceBox.setSelectedItemIndex (nextIdx, juce::sendNotificationSync);
-}
-
-void BruceSwedienRiderEditor::configureKnob (juce::Slider& s, juce::Label& lbl, const juce::String& title, juce::Colour capCol)
-{
-    s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 68, 16);
-    s.setColour (juce::Slider::rotarySliderFillColourId, capCol);
-    s.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xfff5ead6));
-    s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    addAndMakeVisible (s);
-
-    lbl.setText (title, juce::dontSendNotification);
-    lbl.setJustificationType (juce::Justification::centred);
-    lbl.setColour (juce::Label::textColourId, juce::Colour (0xffe8c27a));
-    lbl.setFont (juce::Font (juce::FontOptions (9.5f).withStyle ("Bold")));
-    addAndMakeVisible (lbl);
-}
-
-void BruceSwedienRiderEditor::configureCombo (juce::ComboBox& c, juce::Label& lbl, const juce::String& title)
-{
-    addAndMakeVisible (c);
-
-    lbl.setText (title, juce::dontSendNotification);
-    lbl.setJustificationType (juce::Justification::centredLeft);
-    lbl.setColour (juce::Label::textColourId, juce::Colour (0xffe8c27a));
-    lbl.setFont (juce::Font (juce::FontOptions (9.5f).withStyle ("Bold")));
-    addAndMakeVisible (lbl);
-}
-
-void BruceSwedienRiderEditor::paint (juce::Graphics& g)
-{
-    auto bounds = getLocalBounds();
-
-    juce::ColourGradient bg (juce::Colour (0xff26201b), 0.0f, 0.0f,
-                             juce::Colour (0xff14100d), 0.0f, static_cast<float> (getHeight()), false);
-    g.setGradientFill (bg);
-    g.fillRect (bounds);
-
-    auto drawWood = [&] (juce::Rectangle<int> r)
+    // 2. Aguja del Vúmetro (GR / Rider Movement)
     {
-        juce::ColourGradient wood (juce::Colour (0xff59341b), static_cast<float> (r.getX()), 0.0f,
-                                   juce::Colour (0xff291609), static_cast<float> (r.getRight()), 0.0f, false);
-        g.setGradientFill (wood);
-        g.fillRect (r);
-        g.setColour (juce::Colour (0xff180d05));
-        g.drawRect (r, 1);
+        const float norm = juce::jlimit(-1.0f, 1.0f, displayGainDb / 12.0f);
+        const float angle = norm * 0.72f; // ±41 grados
+        const float pivotX = 187.0f;
+        const float pivotY = 218.0f;
+        const float len = 76.0f;
+        const float tipX = pivotX + std::sin(angle) * len;
+        const float tipY = pivotY - std::cos(angle) * len;
+
+        g.setColour(juce::Colours::black.withAlpha(0.28f));
+        g.drawLine(pivotX + 2.0f, pivotY + 2.0f, tipX + 2.0f, tipY + 2.0f, 2.2f);
+        g.setColour(juce::Colour(0xff231f1b));
+        g.drawLine(pivotX, pivotY, tipX, tipY, 2.0f);
+    }
+
+    // 3. Tira de LEDs ámbar al lado del fader
+    {
+        const int numLeds = 22;
+        const float normOut = juce::jlimit(0.0f, 1.0f, (displayOutDb + 48.0f) / 48.0f);
+        const int litLeds = (int)std::round(normOut * numLeds);
+
+        for (int i = 0; i < litLeds; ++i)
+        {
+            float y = 365.0f - i * 11.2f;
+            juce::Colour c = (i > 18) ? juce::Colour(0xffff5522) : juce::Colour(0xffffb833);
+            g.setColour(c);
+            g.fillRoundedRectangle(439.0f, y, 10.0f, 7.0f, 1.5f);
+        }
+    }
+
+    // 4. Tapa del Fader motorizado
+    if (faderCapImage.isValid())
+    {
+        // 0 dB centrado en y=224, ±12 dB recorre ±85 px
+        const float normGain = juce::jlimit(-1.0f, 1.0f, displayGainDb / 12.0f);
+        const float centerY = 224.0f - normGain * 85.0f;
+        const float capW = 36.0f;
+        const float capH = 54.0f;
+        g.drawImage(faderCapImage, 399.0f - capW * 0.5f, centerY - capH * 0.5f, capW, capH,
+                    0, 0, faderCapImage.getWidth(), faderCapImage.getHeight());
+    }
+
+    // 5. Botones SPEED (5 modos)
+    const int activeSpeed = (int)audioProcessor.apvts.getRawParameterValue("speed")->load();
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto& img = (i == activeSpeed) ? btnOnImage : btnOffImage;
+        if (img.isValid())
+            g.drawImage(img, speedAreas[i].toFloat());
+    }
+
+    // 6. Indicadores de palanca para BYPASS y MODE
+    auto drawToggleLever = [&](juce::Rectangle<int> area, bool isRight)
+    {
+        auto c = area.getCentre().toFloat();
+        float dx = isRight ? 10.0f : -10.0f;
+        g.setColour(juce::Colours::black.withAlpha(0.55f));
+        g.drawLine(c.x, c.y, c.x + dx, c.y + 3.0f, 5.0f);
+        g.setColour(juce::Colour(0xffd0ccc4));
+        g.drawLine(c.x, c.y, c.x + dx, c.y, 4.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.8f));
+        g.fillEllipse(c.x + dx - 3.5f, c.y - 3.5f, 7.0f, 7.0f);
     };
-    drawWood (bounds.removeFromLeft (14));
-    drawWood (bounds.removeFromRight (14));
 
-    auto header = bounds.removeFromTop (66);
-    g.setColour (juce::Colour (0xff120e0b));
-    g.fillRect (header);
-    g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.55f));
-    g.drawHorizontalLine (header.getBottom() - 1, static_cast<float> (header.getX()), static_cast<float> (header.getRight()));
+    drawToggleLever(bypassArea, audioProcessor.apvts.getRawParameterValue("bypass")->load() > 0.5f);
+    drawToggleLever(modeArea,   audioProcessor.apvts.getRawParameterValue("mixMode")->load() > 0.5f);
 
-    g.setColour (juce::Colour (0xfff6ead4));
-    g.setFont (juce::Font (juce::FontOptions (20.0f).withStyle ("Bold")));
-    g.drawText ("BRUCE SWEDIEN'S HANDS", header.reduced (14, 6).removeFromTop (28), juce::Justification::centred);
+    // 7. Botón LED discreto Sidechain Focus (FULL / VOCAL / BASS)
+    {
+        const int sc = (int)audioProcessor.apvts.getRawParameterValue("scMode")->load();
+        const juce::String labels[3] = { "FULL", "VOCAL", "BASS" };
+        const juce::Colour ledColors[3] = {
+            juce::Colour(0xff4a4a4a), // Apagado (FULL)
+            juce::Colour(0xffffb833), // Ámbar (VOCAL)
+            juce::Colour(0xff4fc3f7)  // Azul cálido (BASS)
+        };
 
-    g.setColour (juce::Colour (0xffe5a94c));
-    g.setFont (juce::Font (juce::FontOptions (9.5f).withStyle ("Bold")));
-    g.drawText ("ANALOG CONSOLE RIDER  |  0-SAMPLE LATENCY", header.reduced (14, 0).withTrimmedTop (36), juce::Justification::centred);
+        g.setColour(juce::Colour(0xff1c1e20));
+        g.fillRoundedRectangle(scLedArea.toFloat(), 4.0f);
+        g.setColour(juce::Colour(0xff555046));
+        g.drawRoundedRectangle(scLedArea.toFloat(), 4.0f, 1.0f);
 
-    g.setColour (juce::Colour (0xffc9b79c));
-    g.setFont (juce::Font (juce::FontOptions (8.0f).withStyle ("Bold")));
-    g.drawText ("VOCALS  ·  BASS  ·  GUITAR  ·  DRUM BUS  ·  KEYS  ·  SYNTH  ·  MASTER BUS",
-                bounds.getX() + 10, bounds.getY() + 6, bounds.getWidth() - 20, 12, juce::Justification::centred);
-}
+        g.setColour(ledColors[sc]);
+        g.fillEllipse((float)scLedArea.getX() + 5.0f, (float)scLedArea.getCentreY() - 3.5f, 7.0f, 7.0f);
 
-void BruceSwedienRiderEditor::resized()
-{
-    auto area = getLocalBounds().reduced (22, 74);
-
-    // Fila superior: SOURCE (< >) a la izquierda, MODE y CHANNEL a la derecha
-    auto topRow = area.removeFromTop (52);
-    topRow.removeFromTop (12);
-
-    auto chanCol = topRow.removeFromRight (94);
-    channelLbl.setBounds (chanCol.removeFromTop (14));
-    channelBox.setBounds (chanCol.removeFromTop (24));
-
-    topRow.removeFromRight (6);
-
-    auto modeCol = topRow.removeFromRight (104);
-    workflowLbl.setBounds (modeCol.removeFromTop (14));
-    workflowBox.setBounds (modeCol.removeFromTop (24));
-
-    auto srcCol = topRow.withTrimmedRight (10);
-    sourceLbl.setBounds (srcCol.removeFromTop (14));
-
-    auto srcControls = srcCol.removeFromTop (24);
-    prevSourceBtn.setBounds (srcControls.removeFromLeft (22));
-    srcControls.removeFromLeft (4);
-    nextSourceBtn.setBounds (srcControls.removeFromRight (22));
-    srcControls.removeFromRight (4);
-    sourceBox.setBounds (srcControls);
-
-    area.removeFromTop (10);
-
-    auto bottomBar = area.removeFromBottom (34);
-    rideBtn.setBounds   (bottomBar.removeFromLeft (112));
-    bottomBar.removeFromLeft (8);
-    pocketBtn.setBounds (bottomBar.removeFromLeft (112));
-
-    area.removeFromBottom (6);
-
-    auto rightCol = area.removeFromRight (172);
-    auto leftCol  = area.withTrimmedRight (12);
-
-    faderStrip.setBounds (leftCol);
-
-    speedLbl.setBounds (rightCol.removeFromTop (14));
-    speedBox.setBounds (rightCol.removeFromTop (24));
-    rightCol.removeFromTop (6);
-
-    amountLbl.setBounds    (rightCol.removeFromTop (14));
-    amountSlider.setBounds (rightCol.removeFromTop (80));
-
-    floorLbl.setBounds  (rightCol.removeFromTop (14));
-    floorSlider.setBounds (rightCol.removeFromTop (80));
-
-    gainLbl.setBounds  (rightCol.removeFromTop (14));
-    gainSlider.setBounds (rightCol.removeFromTop (80));
-
-    preampLbl.setBounds (rightCol.removeFromTop (14));
-    preampBox.setBounds (rightCol.removeFromTop (24));
+        g.setColour(juce::Colour(0xffdcd3be));
+        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        g.drawText(labels[sc], scLedArea.withTrimmedLeft(14), juce::Justification::centredLeft);
+    }
 }
