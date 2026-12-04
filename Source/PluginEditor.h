@@ -74,6 +74,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         targetAtt, rangeAtt, floorAtt, sensitivityAtt;
 
+    juce::Rectangle<int> presetBarArea  { 92, 72, 190, 18 };
     juce::Rectangle<int> vuArea         { 92, 98, 190, 150 };
     juce::Rectangle<int> faderArea      { 368, 105, 92, 290 };
     juce::Rectangle<int> faderTrackArea { 374, 118, 52, 240 };
@@ -82,7 +83,6 @@ private:
     juce::Rectangle<int> readoutArea    { 196, 246, 138, 16 };
     juce::Rectangle<int> scLedArea      { 204, 266, 62, 20 };
     juce::Rectangle<int> pushLedArea    { 272, 266, 54, 20 };
-    juce::Rectangle<int> presetBarArea  { 504, 296, 224, 20 };
     juce::Rectangle<int> speedPanelArea { 504, 324, 224, 68 };
     juce::Rectangle<int> speedAreas[5];
 
