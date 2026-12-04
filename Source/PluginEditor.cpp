@@ -52,8 +52,8 @@ void BruceSwediensHandsAudioProcessorEditor::resized()
 {
     targetSlider.setBounds(513, 124, 72, 72);
     rangeSlider.setBounds(642, 124, 72, 72);
-    floorSlider.setBounds(582, 219, 66, 66);
-    sensitivitySlider.setBounds(218, 316, 72, 72);
+    floorSlider.setBounds(586, 232, 66, 66);
+    sensitivitySlider.setBounds(222, 318, 72, 72);
 }
 
 void BruceSwediensHandsAudioProcessorEditor::timerCallback()
@@ -67,7 +67,7 @@ void BruceSwediensHandsAudioProcessorEditor::timerCallback()
     if (targetOut >= peakHoldOutDb)
     {
         peakHoldOutDb = targetOut;
-        peakHoldFrames = 24; // ~0.8 s a 30 FPS
+        peakHoldFrames = 24;
     }
     else if (peakHoldFrames > 0)
     {
@@ -91,9 +91,9 @@ void BruceSwediensHandsAudioProcessorEditor::mouseDoubleClick(const juce::MouseE
             p->setValueNotifyingHost(p->getDefaultValue());
     };
 
-    if (targetSlider.getBounds().contains(pos))      resetParam("target");
-    else if (rangeSlider.getBounds().contains(pos))  resetParam("range");
-    else if (floorSlider.getBounds().contains(pos))  resetParam("floor");
+    if (targetSlider.getBounds().contains(pos))            resetParam("target");
+    else if (rangeSlider.getBounds().contains(pos))       resetParam("range");
+    else if (floorSlider.getBounds().contains(pos))       resetParam("floor");
     else if (sensitivitySlider.getBounds().contains(pos)) resetParam("sensitivity");
 }
 
@@ -181,24 +181,38 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         }
     }
 
-    // 3. Tapa del Fader motorizado
+    // 3. Tapa del Fader motorizado con recorte redondeado sin bordes cuadrados
     if (faderCapImage.isValid())
     {
         const float normGain = juce::jlimit(-1.0f, 1.0f, displayGainDb / 12.0f);
         const float centerY = 224.0f - normGain * 85.0f;
-        const float capW = 36.0f;
-        const float capH = 54.0f;
-        g.drawImage(faderCapImage, 399.0f - capW * 0.5f, centerY - capH * 0.5f, capW, capH,
-                    0, 0, faderCapImage.getWidth(), faderCapImage.getHeight());
+        const float capW = 34.0f;
+        const float capH = 50.0f;
+        juce::Rectangle<float> capRect(399.0f - capW * 0.5f, centerY - capH * 0.5f, capW, capH);
+
+        juce::Graphics::ScopedSaveState state(g);
+        juce::Path capClip;
+        capClip.addRoundedRectangle(capRect, 3.5f);
+        g.reduceClipRegion(capClip);
+
+        g.drawImage(faderCapImage, capRect, juce::RectanglePlacement::stretchToFit);
     }
 
-    // 4. Botones SPEED
+    // 4. Botones SPEED con recorte redondeado sin bordes cuadrados
     const int activeSpeed = (int)audioProcessor.apvts.getRawParameterValue("speed")->load();
     for (int i = 0; i < 5; ++i)
     {
         const auto& img = (i == activeSpeed) ? btnOnImage : btnOffImage;
         if (img.isValid())
-            g.drawImage(img, speedAreas[i].toFloat());
+        {
+            juce::Rectangle<float> btnRect = speedAreas[i].toFloat().reduced(2.0f);
+            juce::Graphics::ScopedSaveState state(g);
+            juce::Path btnClip;
+            btnClip.addRoundedRectangle(btnRect, 4.0f);
+            g.reduceClipRegion(btnClip);
+
+            g.drawImage(img, btnRect, juce::RectanglePlacement::stretchToFit);
+        }
     }
 
     // 5. Palancas de BYPASS y MODE
@@ -236,7 +250,7 @@ void BruceSwediensHandsAudioProcessorEditor::paint(juce::Graphics& g)
         g.fillEllipse((float)scLedArea.getX() + 5.0f, (float)scLedArea.getCentreY() - 3.5f, 7.0f, 7.0f);
 
         g.setColour(juce::Colour(0xffdcd3be));
-        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
         g.drawText(labels[sc], scLedArea.withTrimmedLeft(14), juce::Justification::centredLeft);
     }
 }
