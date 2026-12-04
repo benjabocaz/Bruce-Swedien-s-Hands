@@ -1,27 +1,43 @@
-name: Build Bruce Swedien's Hands (AU)
+name: Build Bruce Swediens Hands AU
 
 on:
   push:
-    branches: [ "**" ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
-  build-macos-au:
-    runs-on: macos-15-intel
+  build-macos:
+    runs-on: macos-14
+
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64"
+      - name: Limpiar y optimizar PNGs de Assets
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install "rembg[cpu]" pillow
+          python3 scripts/clean_assets.py
 
-      - name: Build AU Plugin
-        run: cmake --build build --config Release --target BruceSwediensHands_AU --parallel
+      - name: Configurar CMake (Universal Binary macOS)
+        run: |
+          cmake -B build -G Xcode \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="11.0"
 
-      - name: Ad-Hoc Codesign AU
-        run: codesign --force --deep --sign - "build/BruceSwediensHands_artefacts/Release/AU/Bruce Swedien's Hands.component"
+      - name: Compilar Audio Unit (.component)
+        run: |
+          cmake --build build --config Release --target BruceSwediensHands_AU
 
-      - name: Upload AU Artifact
-        uses: actions/upload-artifact@v6
+      - name: Empaquetar .component
+        run: |
+          mkdir -p release_output
+          cp -R "build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component" release_output/
+          cd release_output
+          zip -r "../BruceSwediensHands_AU.zip" "Bruce Swediens Hands.component"
+
+      - name: Subir Artifact descargable
+        uses: actions/upload-artifact@v4
         with:
-          name: BruceSwediensHands-AU
-          path: build/BruceSwediensHands_artefacts/Release/AU/Bruce Swedien's Hands.component
+          name: BruceSwediensHands-macOS-AU
+          path: BruceSwediensHands_AU.zip
