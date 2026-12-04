@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
+#include <cmath>
 #include <vector>
 
 struct SimpleBiquad
@@ -31,6 +32,23 @@ struct SimpleBiquad
         b2 = b0;
         a1 = (float)((-2.0 * cosw0) / a0);
         a2 = (float)((1.0 - alpha) / a0);
+    }
+
+    void setHighShelf(double sampleRate, double freq, double gainDb, double q = 0.7071)
+    {
+        double A = std::pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * juce::MathConstants<double>::pi * freq / sampleRate;
+        double cosw0 = std::cos(w0);
+        double sinw0 = std::sin(w0);
+        double alpha = sinw0 / (2.0 * q);
+        double twoSqrtAAlpha = 2.0 * std::sqrt(A) * alpha;
+
+        double a0 = (A + 1.0) - (A - 1.0) * cosw0 + twoSqrtAAlpha;
+        b0 = (float)((A * ((A + 1.0) + (A - 1.0) * cosw0 + twoSqrtAAlpha)) / a0);
+        b1 = (float)((-2.0 * A * ((A - 1.0) + (A + 1.0) * cosw0)) / a0);
+        b2 = (float)((A * ((A + 1.0) + (A - 1.0) * cosw0 - twoSqrtAAlpha)) / a0);
+        a1 = (float)((2.0 * ((A - 1.0) - (A + 1.0) * cosw0)) / a0);
+        a2 = (float)(((A + 1.0) - (A - 1.0) * cosw0 - twoSqrtAAlpha) / a0);
     }
 
     inline float process(float x)
@@ -84,6 +102,7 @@ private:
     double currentSampleRate = 48000.0;
 
     SimpleBiquad hpFilter, lpFilter;
+    SimpleBiquad kWeightShelf; // Ponderación perceptual tipo LUFS (+3.5 dB sobre 2.2 kHz)
     int lastScMode = -1;
 
     juce::AudioBuffer<float> lookaheadBuffer;
@@ -94,15 +113,16 @@ private:
     float activeStageBlend = 1.0f;
 
     float rmsEnvSq = 0.0f;
-    float slowRmsEnvSq = 0.0f;  // Envolvente lenta para Decay Freeze (anti-reverb / anti-platillos)
-    float fastPeakEnv = 0.0f;   // Detector híbrido de picos para modo LOCK
+    float prevRmsDb = -90.0f;
+    int decayStreakCount = 0;   // Contador de pendiente negativa sostenida (Decay Freeze inteligente)
+    float fastPeakEnv = 0.0f;   // Detector híbrido de picos + Auto-Headroom
     float slowGainEnvDb = 0.0f; // Balística dependiente del programa
     float currentGainDb = 0.0f;
     float currentTrimDb = 0.0f;
     float currentLinearGain = 1.0f;
     float hangCounterMs = 0.0f;
     int controlCounter = 0;
-    static constexpr int controlBlockSize = 16;
+    static constexpr int controlBlockSize = 32; // Mitad de carga CPU en cálculos log/exp/pow
 
     // DC Blocker ligero para Console Silk (2 canales)
     float dcPrevIn[2]  = { 0.0f, 0.0f };
