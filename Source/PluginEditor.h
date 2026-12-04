@@ -51,12 +51,18 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
+    struct SharedAssets
+    {
+        juce::Image bgImage, faderCapImage, knobImage, btnOnImage, btnOffImage;
+    };
+
+    static const SharedAssets& getSharedAssets();
+    static juce::Image cropRelative(const juce::Image& src, float rx, float ry, float rw, float rh);
+    static juce::Image cleanKnobImage(const juce::Image& src);
+
     void timerCallback() override;
     void setupKnob(juce::Slider& s, const juce::String& paramId);
     void showReadout(const juce::String& text);
-
-    static juce::Image cropRelative(const juce::Image& src, float rx, float ry, float rw, float rh);
-    static juce::Image cleanKnobImage(const juce::Image& src);
 
     BruceSwediensHandsAudioProcessor& audioProcessor;
 
@@ -91,6 +97,12 @@ private:
     float displayOutDb = -60.0f;
     float peakHoldOutDb = -60.0f;
     int peakHoldFrames = 0;
+
+    // Dirty-flags para 0% GPU en reposo
+    float lastPaintedGainDb  = -999.0f;
+    float lastPaintedFaderDb = -999.0f;
+    float lastPaintedOutDb   = -999.0f;
+    float lastPaintedHoldDb  = -999.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BruceSwediensHandsAudioProcessorEditor)
 };
