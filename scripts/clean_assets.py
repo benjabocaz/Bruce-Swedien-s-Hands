@@ -1,6 +1,5 @@
 import os
 from PIL import Image
-from rembg import remove
 
 ASSETS_DIR = "Assets"
 ELEMENTS_TO_CLEAN = ["fader_cap.png", "knob.png", "btn_on.png", "btn_off.png"]
@@ -16,9 +15,9 @@ for filename in ELEMENTS_TO_CLEAN:
     path = os.path.join(ASSETS_DIR, filename)
     if os.path.exists(path):
         img = Image.open(path).convert("RGBA")
-        cleaned = remove(img)
-        bbox = cleaned.getbbox()
+        # Recorta espacio transparente sobrante si existe canal alfa
+        bbox = img.getbbox()
         if bbox:
-            cleaned = cleaned.crop(bbox)
-        cleaned.save(path, "PNG", optimize=True)
-        print(f"{filename} limpiado y recortado.")
+            img = img.crop(bbox)
+        img.save(path, "PNG", optimize=True)
+        print(f"{filename} recortado y optimizado.")
