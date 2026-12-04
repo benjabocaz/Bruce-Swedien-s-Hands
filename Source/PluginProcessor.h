@@ -77,9 +77,8 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    std::atomic<float> uiGainDb  { 0.0f };   // Movimiento real del rider (aguja VU GR)
-    std::atomic<float> uiFaderDb { 0.0f };   // Posición visual total del fader (rider + trim manual)
-    std::atomic<float> uiOutputDb { -60.0f };
+    std::atomic<float> uiGainDb   { 0.0f };   // Movimiento real del rider (aguja VU GR)
+    std::atomic<float> uiOutputDb { -60.0f }; // Nivel de salida para LEDs
 
 private:
     double currentSampleRate = 48000.0;
@@ -92,10 +91,12 @@ private:
     int writePos = 0;
     bool lastMixMode = false;
     float modeMixBlend = 1.0f;
-    float activeStageBlend = 1.0f; // Crossfade sin clics para Console Silk / Tape Ceiling en Bypass
+    float activeStageBlend = 1.0f;
 
     float rmsEnvSq = 0.0f;
-    float slowGainEnvDb = 0.0f;
+    float slowRmsEnvSq = 0.0f;  // Envolvente lenta para Decay Freeze (anti-reverb / anti-platillos)
+    float fastPeakEnv = 0.0f;   // Detector híbrido de picos para modo LOCK
+    float slowGainEnvDb = 0.0f; // Balística dependiente del programa
     float currentGainDb = 0.0f;
     float currentTrimDb = 0.0f;
     float currentLinearGain = 1.0f;
