@@ -77,30 +77,27 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    // Valores atómicos para la interfaz (cero bloqueo en el hilo de audio)
     std::atomic<float> uiGainDb { 0.0f };
     std::atomic<float> uiOutputDb { -60.0f };
 
 private:
     double currentSampleRate = 48000.0;
 
-    // Filtros de enfoque Sidechain
     SimpleBiquad hpFilter, lpFilter;
     int lastScMode = -1;
 
-    // Búfer circular para Lookahead (15 ms en modo MIX)
     juce::AudioBuffer<float> lookaheadBuffer;
     int lookaheadSamples = 0;
     int writePos = 0;
     bool lastMixMode = false;
+    float modeMixBlend = 1.0f; // Suaviza transición TRACK <-> MIX sin clics
 
-    // Estado del detector RMS y del fader virtual
     float rmsEnvSq = 0.0f;
     float currentGainDb = 0.0f;
     float currentLinearGain = 1.0f;
     float hangCounterMs = 0.0f;
     int controlCounter = 0;
-    static constexpr int controlBlockSize = 16; // Control-rate para CPU ultra baja
+    static constexpr int controlBlockSize = 16;
 
     void updateSidechainFilters(int scMode);
 
