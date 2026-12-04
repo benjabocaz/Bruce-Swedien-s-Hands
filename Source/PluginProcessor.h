@@ -63,6 +63,20 @@ struct SimpleBiquad
     float z1 = 0.0f, z2 = 0.0f;
 };
 
+struct FactoryPreset
+{
+    const char* name;
+    float targetDb;
+    float rangeDb;
+    float floorDb;
+    float sensitivity;
+    int speedIdx;
+    int scMode;
+    int pushMode;
+    bool mixMode;
+    float faderTrimDb;
+};
+
 class BruceSwediensHandsAudioProcessor : public juce::AudioProcessor
 {
 public:
@@ -83,11 +97,14 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return {}; }
-    void changeProgramName(int, const juce::String&) override {}
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram(int index) override;
+    const juce::String getProgramName(int index) override;
+    void changeProgramName(int index, const juce::String& newName) override;
+
+    static const std::vector<FactoryPreset>& getFactoryPresets();
+    void loadFactoryPreset(int index);
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
@@ -99,6 +116,7 @@ public:
     std::atomic<float> uiOutputDb { -60.0f }; // Nivel de salida para LEDs
 
 private:
+    int currentPresetIndex = 0;
     double currentSampleRate = 48000.0;
 
     SimpleBiquad hpFilter, lpFilter;
