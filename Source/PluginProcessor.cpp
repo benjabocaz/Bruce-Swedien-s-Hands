@@ -3,6 +3,26 @@
 #include <cmath>
 #include <algorithm>
 
+const std::vector<FactoryPreset>& BruceSwediensHandsAudioProcessor::getFactoryPresets()
+{
+    static const std::vector<FactoryPreset> presets = {
+        // name, targetDb, rangeDb, floorDb, sensitivity, speedIdx, scMode, pushMode, mixMode, faderTrimDb
+        { "Lead Vocal - Console Ride",   -19.0f,  7.5f, -46.0f,  80.0f, 2, 1, 1, true,  0.0f },
+        { "Lead Vocal - Extreme Take",   -24.0f, 15.0f, -50.0f,  92.0f, 1, 1, 2, true,  0.0f },
+        { "Vocal - Live Tracking (0ms)", -18.0f,  6.0f, -44.0f,  70.0f, 2, 1, 1, false, 0.0f },
+        { "Drum Bus - Glue & Cymbals",   -17.0f,  4.5f, -42.0f,  65.0f, 3, 0, 1, true,  0.0f },
+        { "Bass Guitar - Steady Groove", -18.0f,  7.0f, -45.0f,  82.0f, 2, 2, 1, true,  0.0f },
+        { "Bass Synth - Sub & Punch",    -16.5f,  8.5f, -44.0f,  88.0f, 1, 2, 2, true,  0.0f },
+        { "Electric Guitar - Rhythm/Lead", -18.5f,  7.0f, -45.0f,  78.0f, 2, 0, 1, true,  0.0f },
+        { "Acoustic Guitar - Dynamic",   -21.0f, 10.0f, -48.0f,  85.0f, 3, 0, 1, true,  0.0f },
+        { "Open Synth / Pad - Swell",    -19.5f,  8.0f, -46.0f,  75.0f, 4, 0, 0, true,  0.0f },
+        { "Staccato Synth / Arp - Snap", -17.5f,  6.5f, -43.0f,  85.0f, 0, 0, 1, true,  0.0f },
+        { "High-Headroom Raw Take",      -30.0f, 14.0f, -54.0f,  90.0f, 2, 1, 2, true,  0.0f },
+        { "Subtle Bus Polish",           -16.0f,  3.0f, -45.0f,  50.0f, 4, 0, 0, true,  0.0f }
+    };
+    return presets;
+}
+
 BruceSwediensHandsAudioProcessor::BruceSwediensHandsAudioProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -11,19 +31,80 @@ BruceSwediensHandsAudioProcessor::BruceSwediensHandsAudioProcessor()
 {
 }
 
+int BruceSwediensHandsAudioProcessor::getNumPrograms()
+{
+    return (int)getFactoryPresets().size();
+}
+
+int BruceSwediensHandsAudioProcessor::getCurrentProgram()
+{
+    return currentPresetIndex;
+}
+
+void BruceSwediensHandsAudioProcessor::setCurrentProgram(int index)
+{
+    const auto& presets = getFactoryPresets();
+    if (index >= 0 && index < (int)presets.size())
+        loadFactoryPreset(index);
+}
+
+const juce::String BruceSwediensHandsAudioProcessor::getProgramName(int index)
+{
+    const auto& presets = getFactoryPresets();
+    if (index >= 0 && index < (int)presets.size())
+        return presets[(size_t)index].name;
+    return {};
+}
+
+void BruceSwediensHandsAudioProcessor::changeProgramName(int, const juce::String&)
+{
+}
+
+void BruceSwediensHandsAudioProcessor::loadFactoryPreset(int index)
+{
+    const auto& presets = getFactoryPresets();
+    if (index < 0 || index >= (int)presets.size())
+        return;
+
+    currentPresetIndex = index;
+    const auto& pr = presets[(size_t)index];
+
+    auto setFloatParam = [&](const char* paramId, float value)
+    {
+        if (auto* p = apvts.getParameter(paramId))
+            p->setValueNotifyingHost(p->convertTo0to1(value));
+    };
+
+    auto setBoolParam = [&](const char* paramId, bool value)
+    {
+        if (auto* p = apvts.getParameter(paramId))
+            p->setValueNotifyingHost(value ? 1.0f : 0.0f);
+    };
+
+    setFloatParam("target", pr.targetDb);
+    setFloatParam("range", pr.rangeDb);
+    setFloatParam("floor", pr.floorDb);
+    setFloatParam("sensitivity", pr.sensitivity);
+    setFloatParam("speed", (float)pr.speedIdx);
+    setFloatParam("scMode", (float)pr.scMode);
+    setFloatParam("push", (float)pr.pushMode);
+    setBoolParam("mixMode", pr.mixMode);
+    setFloatParam("faderTrim", pr.faderTrimDb);
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout BruceSwediensHandsAudioProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
     // TARGET ampliado hasta -42 dB para tomas con mucho headroom
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "target", "Target", juce::NormalisableRange<float>(-42.0f, -6.0f, 0.1f), -20.0f));
+        "target", "Target", juce::NormalisableRange<float>(-42.0f, -6.0f, 0.1f), -19.0f));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "range", "Range", juce::NormalisableRange<float>(0.0f, 18.0f, 0.1f), 8.0f));
+        "range", "Range", juce::NormalisableRange<float>(0.0f, 18.0f, 0.1f), 7.5f));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "floor", "Floor", juce::NormalisableRange<float>(-60.0f, -18.0f, 0.5f), -45.0f));
+        "floor", "Floor", juce::NormalisableRange<float>(-60.0f, -18.0f, 0.5f), -46.0f));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "sensitivity", "Sensitivity", juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 80.0f));
@@ -412,15 +493,23 @@ void BruceSwediensHandsAudioProcessor::processBlock(juce::AudioBuffer<float>& bu
 
 void BruceSwediensHandsAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    state.setProperty("currentPreset", currentPresetIndex, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
 
 void BruceSwediensHandsAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
+    {
         if (xml->hasTagName(apvts.state.getType()))
-            apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        {
+            auto tree = juce::ValueTree::fromXml(*xml);
+            currentPresetIndex = juce::jlimit(0, getNumPrograms() - 1, (int)tree.getProperty("currentPreset", 0));
+            apvts.replaceState(tree);
+        }
+    }
 }
 
 juce::AudioProcessorEditor* BruceSwediensHandsAudioProcessor::createEditor()
