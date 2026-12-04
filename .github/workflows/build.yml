@@ -18,18 +18,11 @@ jobs:
       - name: Build AU Plugin
         run: cmake --build build --config Release --target BruceSwediensHands_AU --parallel
 
-      - name: Clean, Sign and Package AU
-        run: |
-          AU_PATH="build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component"
-          xattr -cr "$AU_PATH"
-          codesign --force --deep --sign - "$AU_PATH"
-          mkdir -p dist
-          cp -R "$AU_PATH" "dist/Bruce Swediens Hands.component"
-          cd dist
-          zip -ry "../BruceSwediensHands_AU.zip" "Bruce Swediens Hands.component"
+      - name: Ad-Hoc Codesign AU
+        run: codesign --force --deep --sign - "build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component"
 
       - name: Upload AU Artifact
         uses: actions/upload-artifact@v6
         with:
           name: BruceSwediensHands-AU
-          path: BruceSwediensHands_AU.zip
+          path: build/BruceSwediensHands_artefacts/Release/AU/Bruce Swediens Hands.component
