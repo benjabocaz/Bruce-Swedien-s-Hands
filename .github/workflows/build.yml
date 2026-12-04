@@ -15,9 +15,12 @@ jobs:
 
       - name: Optimizar PNGs de Assets
         run: |
-          python3 -m pip install --upgrade pip
+          python3 -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --upgrade pip
           pip install pillow
-          python3 scripts/clean_assets.py
+          python scripts/clean_assets.py
+          deactivate
 
       - name: Configurar CMake (Universal Binary macOS)
         run: |
