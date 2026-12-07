@@ -36,6 +36,22 @@ private:
     juce::Image knobImg;
 };
 
+//==============================================================================
+// Cache compartido en RAM con liberación automática (juce::SharedResourcePointer)
+// 1 sola copia para todas las instancias abiertas; se libera 100% al cerrar el último editor.
+//==============================================================================
+struct BruceSharedAssets
+{
+    BruceSharedAssets();
+
+    juce::Image bgImage, faderCapImage, knobImage, btnOnImage, btnOffImage;
+
+private:
+    static juce::Image fitToMax(const juce::Image& img, int maxW, int maxH);
+    static juce::Image cropRelative(const juce::Image& src, float rx, float ry, float rw, float rh);
+    static juce::Image cleanKnobImage(const juce::Image& src);
+};
+
 class BruceSwediensHandsAudioProcessorEditor : public juce::AudioProcessorEditor,
                                                private juce::Timer
 {
@@ -51,14 +67,10 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
-    struct SharedAssets
+    inline float loadParam(const std::atomic<float>* ptr) const noexcept
     {
-        juce::Image bgImage, faderCapImage, knobImage, btnOnImage, btnOffImage;
-    };
-
-    static const SharedAssets& getSharedAssets();
-    static juce::Image cropRelative(const juce::Image& src, float rx, float ry, float rw, float rh);
-    static juce::Image cleanKnobImage(const juce::Image& src);
+        return ptr != nullptr ? ptr->load(std::memory_order_relaxed) : 0.0f;
+    }
 
     void timerCallback() override;
     void setupKnob(juce::Slider& s, const juce::String& paramId);
@@ -66,9 +78,18 @@ private:
     void openPresetMenu();
 
     BruceSwediensHandsAudioProcessor& audioProcessor;
-
-    juce::Image bgImage, faderCapImage, knobImage, btnOnImage, btnOffImage;
+    juce::SharedResourcePointer<BruceSharedAssets> assets;
     std::unique_ptr<VintageKnobLookAndFeel> knobLnf;
+
+    // Punteros cacheados APVTS (cero búsquedas de strings en timerCallback / paint / mouse)
+    std::atomic<float>* pTarget    = nullptr;
+    std::atomic<float>* pFloor     = nullptr;
+    std::atomic<float>* pFaderTrim = nullptr;
+    std::atomic<float>* pBypass    = nullptr;
+    std::atomic<float>* pMixMode   = nullptr;
+    std::atomic<float>* pSpeed     = nullptr;
+    std::atomic<float>* pScMode    = nullptr;
+    std::atomic<float>* pPush      = nullptr;
 
     juce::Slider targetSlider, rangeSlider, floorSlider, sensitivitySlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
@@ -93,6 +114,12 @@ private:
 
     juce::String activeReadoutText;
     int readoutFrames = 0;
+
+    // Resalte temporal de referencias TARGET y FLOOR en la tira de 22 LEDs
+    float lastTargetDb = -999.0f;
+    float lastFloorDb  = -999.0f;
+    int targetMarkerFrames = 0;
+    int floorMarkerFrames  = 0;
 
     float displayGainDb = 0.0f;
     float displayFaderDb = 0.0f;
