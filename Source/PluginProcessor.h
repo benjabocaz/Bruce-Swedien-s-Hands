@@ -1,49 +1,61 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <vector>
 
-struct SimpleBiquad
+struct StereoBiquad
 {
-    void reset() { z1 = z2 = 0.0f; }
-
-    void setHighPass(double sampleRate, double freq, double q = 0.7071)
+    void reset() noexcept
     {
-        double w0 = 2.0 * juce::MathConstants<double>::pi * freq / sampleRate;
-        double cosw0 = std::cos(w0);
-        double alpha = std::sin(w0) / (2.0 * q);
-        double a0 = 1.0 + alpha;
-        b0 = (float)(((1.0 + cosw0) / 2.0) / a0);
+        z1 = { 0.0f, 0.0f };
+        z2 = { 0.0f, 0.0f };
+    }
+
+    void setHighPass(double sampleRate, double freq, double q = 0.7071) noexcept
+    {
+        const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+        const double f  = std::clamp(freq, 18.0, sr * 0.45);
+        const double w0 = 2.0 * juce::MathConstants<double>::pi * f / sr;
+        const double cosw0 = std::cos(w0);
+        const double alpha = std::sin(w0) / (2.0 * q);
+        const double a0 = 1.0 + alpha;
+        b0 = (float)(((1.0 + cosw0) * 0.5) / a0);
         b1 = (float)(-(1.0 + cosw0) / a0);
         b2 = b0;
         a1 = (float)((-2.0 * cosw0) / a0);
         a2 = (float)((1.0 - alpha) / a0);
     }
 
-    void setLowPass(double sampleRate, double freq, double q = 0.7071)
+    void setLowPass(double sampleRate, double freq, double q = 0.7071) noexcept
     {
-        double w0 = 2.0 * juce::MathConstants<double>::pi * freq / sampleRate;
-        double cosw0 = std::cos(w0);
-        double alpha = std::sin(w0) / (2.0 * q);
-        double a0 = 1.0 + alpha;
-        b0 = (float)(((1.0 - cosw0) / 2.0) / a0);
+        const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+        const double f  = std::clamp(freq, 40.0, sr * 0.45);
+        const double w0 = 2.0 * juce::MathConstants<double>::pi * f / sr;
+        const double cosw0 = std::cos(w0);
+        const double alpha = std::sin(w0) / (2.0 * q);
+        const double a0 = 1.0 + alpha;
+        b0 = (float)(((1.0 - cosw0) * 0.5) / a0);
         b1 = (float)((1.0 - cosw0) / a0);
         b2 = b0;
         a1 = (float)((-2.0 * cosw0) / a0);
         a2 = (float)((1.0 - alpha) / a0);
     }
 
-    void setHighShelf(double sampleRate, double freq, double gainDb, double q = 0.7071)
+    void setHighShelf(double sampleRate, double freq, double gainDb, double q = 0.7071) noexcept
     {
-        double A = std::pow(10.0, gainDb / 40.0);
-        double w0 = 2.0 * juce::MathConstants<double>::pi * freq / sampleRate;
-        double cosw0 = std::cos(w0);
-        double sinw0 = std::sin(w0);
-        double alpha = sinw0 / (2.0 * q);
-        double twoSqrtAAlpha = 2.0 * std::sqrt(A) * alpha;
+        const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+        const double f  = std::clamp(freq, 40.0, sr * 0.45);
+        const double A = std::pow(10.0, gainDb / 40.0);
+        const double w0 = 2.0 * juce::MathConstants<double>::pi * f / sr;
+        const double cosw0 = std::cos(w0);
+        const double sinw0 = std::sin(w0);
+        const double alpha = sinw0 / (2.0 * q);
+        const double twoSqrtAAlpha = 2.0 * std::sqrt(A) * alpha;
 
-        double a0 = (A + 1.0) - (A - 1.0) * cosw0 + twoSqrtAAlpha;
+        const double a0 = (A + 1.0) - (A - 1.0) * cosw0 + twoSqrtAAlpha;
         b0 = (float)((A * ((A + 1.0) + (A - 1.0) * cosw0 + twoSqrtAAlpha)) / a0);
         b1 = (float)((-2.0 * A * ((A - 1.0) + (A + 1.0) * cosw0)) / a0);
         b2 = (float)((A * ((A + 1.0) + (A - 1.0) * cosw0 - twoSqrtAAlpha)) / a0);
@@ -51,16 +63,18 @@ struct SimpleBiquad
         a2 = (float)(((A + 1.0) - (A - 1.0) * cosw0 - twoSqrtAAlpha) / a0);
     }
 
-    inline float process(float x)
+    inline float process(int ch, float x) noexcept
     {
-        float y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
+        const auto c = static_cast<size_t>(ch & 1);
+        const float y = b0 * x + z1[c];
+        z1[c] = b1 * x - a1 * y + z2[c];
+        z2[c] = b2 * x - a2 * y;
         return y;
     }
 
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-    float z1 = 0.0f, z2 = 0.0f;
+    std::array<float, 2> z1 { 0.0f, 0.0f };
+    std::array<float, 2> z2 { 0.0f, 0.0f };
 };
 
 struct FactoryPreset
@@ -95,7 +109,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return 0.015; }
 
     int getNumPrograms() override;
     int getCurrentProgram() override;
@@ -131,8 +145,11 @@ private:
     std::atomic<float>* pPush        = nullptr;
     std::atomic<float>* pFaderTrim   = nullptr;
 
-    SimpleBiquad hpFilter, lpFilter;
-    SimpleBiquad kWeightShelf; // Ponderación perceptual tipo LUFS (+3.5 dB sobre 2.2 kHz)
+    // Filtros estéreo reales para Sidechain Focus + K-Weighting + Rechazo Sibilancia/Respiración
+    StereoBiquad hpFilter, lpFilter;
+    StereoBiquad kWeightShelf;  // Ponderación perceptual tipo LUFS (+3.5 dB sobre 2.2 kHz)
+    StereoBiquad bodyLpFilter;  // Cuerpo vocal (250 Hz - 1.5 kHz) para ratio voz/sibilancia
+    StereoBiquad sibHpFilter;   // Sibilancias y respiraciones (> 4.5 kHz) en modo VOCAL
     int lastScMode = -1;
 
     juce::AudioBuffer<float> lookaheadBuffer;
@@ -150,6 +167,9 @@ private:
     float cachedPeakRelCoeff = 0.0f;
     float cachedTrimSmoothCoeff = 0.0f;
     float cachedSlowEnvCoeff = 0.0f;
+    float cachedPhraseDriftCoeff = 0.0f;
+    float cachedSibAlpha = 0.0f;
+    float cachedDcCoeff = 0.9993f;
     float cachedBlendStep = 0.0f;
     float cachedRmsAlpha = 0.0f;
     float cachedAtkCoeff = 0.0f;
@@ -159,18 +179,21 @@ private:
     float cachedMaxUpDeltaDb = 0.0f;
 
     float rmsEnvSq = 0.0f;
+    float bodyEnvSq = 0.0f;
+    float sibEnvSq = 0.0f;
     float prevRmsDb = -90.0f;
-    int decayStreakCount = 0;   // Contador de pendiente negativa sostenida (Decay Freeze inteligente)
+    float decayStreakMs = 0.0f; // Duración en ms de pendiente negativa sostenida (invariante a sampleRate)
     float fastPeakEnv = 0.0f;   // Detector híbrido de picos + Auto-Headroom
     float slowGainEnvDb = 0.0f; // Balística dependiente del programa
     float currentGainDb = 0.0f;
     float currentTrimDb = 0.0f;
     float currentLinearGain = 1.0f;
+    float currentGainStep = 0.0f;
     float hangCounterMs = 0.0f;
     int controlCounter = 0;
     static constexpr int controlBlockSize = 32;
 
-    // DC Blocker ligero para Console Silk (2 canales)
+    // DC Blocker calibrado por sampleRate para Console Silk (2 canales)
     float dcPrevIn[2]  = { 0.0f, 0.0f };
     float dcPrevOut[2] = { 0.0f, 0.0f };
 
