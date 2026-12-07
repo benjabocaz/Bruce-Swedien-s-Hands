@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BruceSwediensHands VERSION 1.0.0)
+project(BruceSwediensHands VERSION 1.0.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,7 @@ juce_add_binary_data(BruceSwediensHandsData SOURCES
     Assets/btn_on.png
     Assets/btn_off.png
 )
+set_target_properties(BruceSwediensHandsData PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 target_sources(BruceSwediensHands PRIVATE
     Source/PluginProcessor.h
@@ -44,7 +45,12 @@ target_sources(BruceSwediensHands PRIVATE
 target_compile_definitions(BruceSwediensHands PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_MODAL_LOOPS_PERMITTED=0
     JUCE_VST3_CAN_REPLACE_VST2=0
+)
+
+target_compile_options(BruceSwediensHands PRIVATE
+    $<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-fno-math-errno -fno-trapping-math -ffp-contract=fast>
 )
 
 target_link_libraries(BruceSwediensHands
